@@ -2,8 +2,8 @@
 
 物体が重なり・隠れ合う場面でのインスタンス分割・検出・多物体追跡・カメラ較正を、10 テーマ（12 論文）の式と原文の表で読む精読ノート。
 
-- 公開想定: https://kasanari-note.web.app （Firebase `fukuoka-cs-study` の Hosting サイト `kasanari-note`）
-- 会社・案件のコードや名前は載せない。使うのは論文の原文・式・表・手元の計算とブラウザ実験だけ。
+- 公開: https://kasanari-note.web.app （Firebase Hosting）
+- 出典は論文の原文・式・表と、手元の検算・ブラウザ実験のみで構成しています。
 - 9 ページ: トップ / gousei（Copy-Paste）/ nms（Soft-NMS と回転枠）/ shaei（BCNet・ORCNN）/ wariate（OTA・GFL・VFL）/ tsuiseki（HOTA・OC-SORT）/ unyou（SAM 2・Zhang 2000）/ tamesu（実験）/ bunken（文献）
 
 ## 作り
