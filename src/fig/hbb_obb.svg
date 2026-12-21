@@ -1,0 +1,17 @@
+<svg viewBox="0 0 720 250" role="img" aria-label="軸平行枠 HBB と回転枠 OBB での IoU の違い">
+<text x="172" y="22" text-anchor="middle" font-size="13" font-weight="700">軸平行枠（HBB）で測る</text>
+<rect x="127.8" y="63.8" width="88.5" height="124.5" fill="var(--shu-soft)" stroke="none"/>
+<polygon points="169.6,63.8 216.2,110.4 138.4,188.2 91.8,141.6" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.4" opacity="0.8"/>
+<polygon points="205.6,63.8 252.2,110.4 174.4,188.2 127.8,141.6" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.4" opacity="0.8"/>
+<rect x="91.8" y="63.8" width="124.5" height="124.5" fill="none" stroke="var(--ai)" stroke-width="1.8" stroke-dasharray="5 3"/>
+<rect x="127.8" y="63.8" width="124.5" height="124.5" fill="none" stroke="var(--shu)" stroke-width="1.8" stroke-dasharray="5 3"/>
+<text x="172" y="226" text-anchor="middle" font-size="12.5" class="mono" style="fill:var(--shu)">HBB IoU = 0.551（余白が重なり過大）</text>
+
+<line x1="360" y1="16" x2="360" y2="236" class="ln2"/>
+
+<text x="536" y="22" text-anchor="middle" font-size="13" font-weight="700">回転枠（OBB / マスク）で測る</text>
+<polygon points="533.6,63.8 580.2,110.4 502.4,188.2 455.8,141.6" fill="var(--ai-soft)" stroke="var(--ai)" stroke-width="1.8"/>
+<polygon points="569.6,63.8 616.2,110.4 538.4,188.2 491.8,141.6" fill="var(--paper)" fill-opacity="0.7" stroke="var(--ink)" stroke-width="1.8"/>
+<polygon points="491.8,141.6 551.6,81.8 580.2,110.4 520.4,170.2" fill="var(--shu)" fill-opacity="0.32" stroke="var(--shu)" stroke-width="1.6"/>
+<text x="536" y="226" text-anchor="middle" font-size="12.5" class="mono" style="fill:var(--ai)">OBB IoU = 0.309（実物どうしの重なりだけ）</text>
+</svg>

@@ -1,0 +1,118 @@
+<!--title: 2 層とアモーダル ― BCNet（Ke ほか 2021）と ORCNN（Follmann ほか 2019）-->
+<!--desc: 密着した 2 物体が 1 つの巨大マスクに融合する原因をモデル構造から解く BCNet（CVPR 2021）と、可視マスク・全体マスク・遮蔽マスクを同時に予測する ORCNN（WACV 2019）および原典 Li & Malik（ECCV 2016）を読む。面積しきい値だけで断片か本体かを判断する限界をどう越えるか。-->
+<div class="hero">
+  <p class="eyebrow">Ke ほか (CVPR 2021) ・ Follmann ほか (WACV 2019) ・ Li &amp; Malik (ECCV 2016)</p>
+  <h1>2 層とアモーダル</h1>
+  <p class="lead">同じ種類の物体が 2 枚ぴったり重なると、通常のインスタンス分割器は「どこまでが上の物体で、どこからが下の物体か」を区別できず、2 枚がつながった 1 つの巨大なマスクを吐いたり、隠れた下側をちぎれた断片として落としたりします。このページでは、モデル構造そのもので重なりを解く 2 つの代表的な道――<b>上層と下層の 2 層分離（BCNet）</b>と、<b>見えない部分まで含めて予測するアモーダル分割（ORCNN）</b>――を読みます。</p>
+</div>
+
+<nav class="toc"><strong>このページ</strong><ol>
+  <li><a href="#fusion">なぜ 2 枚が 1 つの巨大マスクに融合するのか</a></li>
+  <li><a href="#bcnet">BCNet：上層（occluder）と下層（occludee）を分ける</a></li>
+  <li><a href="#bcnet-num">BCNet の数字（COCO-OCC・COCOA・KINS）</a></li>
+  <li><a href="#amodal">アモーダル分割の原典（Li &amp; Malik 2016）</a></li>
+  <li><a href="#orcnn">ORCNN：可視・全体・遮蔽を 1 回で出す</a></li>
+  <li><a href="#area">「面積だけで判断する」設計の限界と再設計</a></li>
+</ol></nav>
+
+<article>
+<section id="fusion">
+  <h2><span class="no">01</span><span class="q">問</span>なぜ密着した 2 枚は 1 つの巨大マスクに融合するのか</h2>
+  <p class="src">Ke ほか, CVPR 2021（arXiv:2103.12340）1 章・3.1 節</p>
+  <p>Mask R-CNN に代表される従来のマスクヘッドは、切り出した RoI（注目領域）の 1 枚の特徴マップから、単層の畳み込み（FCN）で「前景か背景か」の 2 値マスクを直接回帰します。ここには 2 つの構造的な弱点があります。</p>
+  <ol class="kp">
+    <li><b>本物の輪郭と、遮蔽による輪郭を区別しない</b>：学習データの多くは遮蔽の少ない物体なので、マスクヘッドは「RoI の中にある同クラスの輪郭はすべて対象の輪郭だ」と暗黙に仮定してしまう。同クラスの別物体が上に重なっていると、上の物体の画素まで対象の前景として取り込み、1.4 倍を超える巨大な融合マスクを生む。</li>
+    <li><b>畳み込みの局所性で、分断された断片をつなげない</b>：細長い物体や棒・腕などが中央を横切って下の物体を左右 2 つの断片に分断すると、3×3 の局所畳み込みだけでは離れた 2 つの破片が同じ 1 つの物体に属することを伝えにくい。</li>
+  </ol>
+  <blockquote class="orig">"Segmenting highly-overlapping objects is challenging, because typically no distinction is made between real object contours and occlusion boundaries."<span>強く重なり合う物体の分割が難しいのは、通常、物体本来の輪郭と遮蔽境界が区別されていないからである。（BCNet, Abstract）</span></blockquote>
+</section>
+
+<section id="bcnet">
+  <h2><span class="no">02</span><span class="q">問</span>BCNet はどう 2 層に分けるのか（Bilayer GCN）</h2>
+  <p class="src">Ke ほか, CVPR 2021, 3.2 節・式 (1)–(12)・図 4</p>
+  <p>BCNet（Bilayer Convolutional Network）は、1 つの RoI の中の画像を<b>2 枚の重なった層（Bilayer）</b>の合成として明示的にモデル化します。</p>
+  <ul class="kp">
+    <li><b>上層（第 1 GCN）</b>：RoI の中に写り込んでいる<b>上に重なっている物体（occluder：隠す側）</b>の輪郭とマスクを予測する。</li>
+    <li><b>下層（第 2 GCN）</b>：元の RoI 特徴 \(X_{\text{roi}}\) に、上層が抽出した「どこが邪魔ものか」の特徴 \(Z_0\) を残差加算してから、本来の対象である<b>下に隠れている物体（occludee：隠される側）</b>の輪郭とマスクを予測する。</li>
+  </ul>
+  <figure class="fig">
+    <!--include: fig/bilayer_amodal.svg-->
+    <figcaption><b>図 1</b>モデル構造の対比。左の BCNet は同じ RoI から第 1 GCN で「隠す側（occluder）」の輪郭とマスクを抜き出し、その特徴を足して第 2 GCN で「隠される側（occludee）」を分離する。右の ORCNN は同じ RoI から全体（amodal）と可視（visible）のロジットを並列に予測し、引き算で遮蔽（invisible）マスクを得る。</figcaption>
+  </figure>
+  <p>さらに、単なる畳み込み（FCN）の代わりに、RoI 内（14×14 格子、256 チャネル）の全画素をノードとみなす <b>Graph Convolutional Network（GCN、非局所演算）</b> を 2 段重ねます。式は原文の式 (1)〜(6) です。</p>
+  <div class="eq">$$Z_0 = \sigma(A_0 X_{\text{roi}} W_g^0) + X_{\text{roi}} \qquad X_f = Z_0 W_f^0 + X_{\text{roi}} \qquad Z_1 = \sigma(A_1 X_f W_g^1) + X_f$$</div>
+  <p>ここで隣接行列 \(A_{ij} = \mathrm{softmax}\bigl(\theta(x_i)^\top \phi(x_j)\bigr)\) は画素 \(i, j\) の特徴の内積類似度です。上の物体によって下の物体が 2 つに真っ二つに切られていても、GCN の全画素間のエッジを通じて遠くの画素どうしが情報をやり取りできます。</p>
+  <p>学習時の損失は、検出損失に加えて、上層の輪郭・マスク損失と下層の輪郭・マスク損失を同時に最適化します（原文の式 9〜11）。</p>
+  <div class="eq">$$L = \lambda_1 L_{\text{Detect}} + \underbrace{\lambda_2 L'_{\text{Occ-B}} + \lambda_3 L'_{\text{Occ-S}}}_{L_{\text{Occluder}}\text{（隠す側）}} + \underbrace{\lambda_4 L_{\text{Occ-B}} + \lambda_5 L_{\text{Occ-S}}}_{L_{\text{Occludee}}\text{（隠される側）}}$$</div>
+  <p>重みは検証セットで \(\{\lambda_1, \dots, \lambda_5\} = \{1, 0.5, 0.25, 0.5, 1.0\}\)。さらに COCO では遮蔽例が少ないため、学習時の RoI サンプリングで遮蔽ありの提案が <b>50%</b> を占めるようにバランスを取っています（3.3 節）。</p>
+  <aside class="side"><b>注</b>推論時に第 1 GCN の出力は「遮蔽のありかを伝える中間特徴」として第 2 GCN へ渡されるだけなので、RoI が 14×14 と小さいこともありパラメータ増は +3.0M 程度に収まる（表 3・表 4）。</aside>
+</section>
+
+<section id="bcnet-num">
+  <h2><span class="no">03</span><span class="q">問</span>BCNet の数字（重なり特化評価 COCO-OCC など）</h2>
+  <p class="src">Ke ほか, CVPR 2021, 4 章（Table 1・3・4・5・6・7）</p>
+  <p>著者らは COCO val2017（5,000 枚）から、物体の箱どうしの重なり率が 0.2 以上の画像 1,005 枚を抜き出した重なり評価セット <b>COCO-OCC</b> を作って検証しました。同じモデルでも COCO 全体より COCO-OCC の方が約 3 AP 低く、重なりがどれだけ難しいかが数字に出ます。</p>
+  <div class="tablewrap"><table>
+    <caption>表 A　単層と 2 層、FCN と GCN の比較（ResNet-50-FPN + FCOS、原文 Table 3）</caption>
+    <thead><tr><th>構造</th><th>実装</th><th class="num">COCO-OCC AP</th><th class="num">COCO-OCC AP50</th><th class="num">COCO AP</th><th class="num">Params</th></tr></thead>
+    <tr><td>単層（Single Layer）</td><td>FCN</td><td class="num">28.43</td><td class="num">48.24</td><td class="num">33.01</td><td class="num">51.0M</td></tr>
+    <tr><td>単層（Single Layer）</td><td>GCN</td><td class="num">29.63</td><td class="num">49.59</td><td class="num">33.14</td><td class="num">51.4M</td></tr>
+    <tr><td>2 層（Bilayer）</td><td>FCN</td><td class="num">30.12</td><td class="num">49.04</td><td class="num">33.16</td><td class="num">53.4M</td></tr>
+    <tr class="me"><td>2 層（Bilayer）</td><td>GCN</td><td class="num">30.68</td><td class="num">50.62</td><td class="num">33.62</td><td class="num">54.0M</td></tr>
+  </table></div>
+  <dl class="facts">
+    <dt>検出器を問わず効く</dt><dd>COCO-OCC で FCOS ベースは 28.43 → <b>30.68</b>（+2.25）、Faster R-CNN ベースでも 29.67 → <b>31.71</b>（+2.04）。さらに合成遮蔽データ 10 万枚を足すと <b>32.89</b> まで伸びた（Table 4・7）。</dd>
+    <dt>アモーダルでも優位</dt><dd>COCOA の \(\mathrm{AP}_{\text{all}}\) は ORCNN 20.32・AmodalMRCNN 21.51 に対し BCNet <b>23.09</b>。車載の KINS でも \(\mathrm{AP}_{\text{Seg}}\) 27.30 で ASN（26.81）を上回った（Table 5・6）。</dd>
+  </dl>
+  <p>Table 3 で注目すべきは、<b>GCN にするより先に、FCN のまま 2 層にするだけでも COCO-OCC が +1.69 AP 上がる</b>点です（28.43 → 30.12）。つまり本質は「隠す側と隠される側を明示的に別チャンネル・別監督で解く」設計そのものにあります。</p>
+</section>
+
+<section id="amodal">
+  <h2><span class="no">04</span><span class="q">問</span>アモーダル分割とは何か（原典 Li &amp; Malik 2016）</h2>
+  <p class="src">Li &amp; Malik, ECCV 2016（arXiv:1604.08202）1 章・3 章</p>
+  <p>通常のインスタンス分割が見えている部分（<b>modal mask / visible mask</b>）だけを塗るのに対し、隠れて見えない部分も含めた物体全体の領域（<b>amodal mask</b>）を予測する課題を最初に定式化したのが Li &amp; Malik（ECCV 2016）です。</p>
+  <p>当時の最大の壁は「隠れた部分まで描いた正解データ（amodal GT）が存在しない」ことでした。Li &amp; Malik は、<b>「遮蔽を取り除くことはできないが、遮蔽を人工的に足すことは簡単だ」</b>という逆転の発想でこれを突破します。既存の可視マスク画像の上に、別の物体を切り抜いてランダムに被せ、被せる前の元のマスクをそのままアモーダル正解として学習しました。これは前ページの <a href="/gousei">Simple Copy-Paste</a> と同じ合成の原理です。</p>
+  <blockquote class="orig">"while it is not possible to compute the amodal mask of an object from the modal mask by undoing occlusion, it is easy to do the reverse. Instead of undoing existing occlusion, we add synthetic occlusion and retain the original mask"<span>可視マスクから遮蔽を取り除いてアモーダルマスクを作ることはできないが、逆は簡単だ。既存の遮蔽を取り除く代わりに、人工的な遮蔽を足して元のマスクを保持すればよい。（Li &amp; Malik, 1 章）</span></blockquote>
+</section>
+
+<section id="orcnn">
+  <h2><span class="no">05</span><span class="q">問</span>ORCNN：可視・全体・遮蔽の 3 マスクを 1 回で出す</h2>
+  <p class="src">Follmann, König, Härtinger, Klostermann, WACV 2019（arXiv:1804.08864）3 章・4 章（Table 3・5・6）</p>
+  <p>Follmann ほかは、Mask R-CNN の同じ RoIAlign 特徴の上に、<b>全体（amodal）マスクヘッド</b>と<b>可視（visible）マスクヘッド</b>を並列に載せ、さらに両者のロジットの引き算から<b>遮蔽（invisible / occlusion）マスク</b>を 1 回の順伝播で同時に出す <b>Occlusion R-CNN（ORCNN）</b> を提案しました。</p>
+  <p>ここで非常に巧妙な実装上の工夫が 2 つあります（3.1 節・3.2 節）。</p>
+  <ol class="kp">
+    <li><b>引き算の前に可視ロジットへ ReLU を通す</b>：遮蔽ロジットを \(\text{amodal\_logits} - \mathrm{ReLU}(\text{visible\_logits})\) で作る。もし ReLU を入れないと、全体でも可視でもない背景画素（たとえば amodal = −5, visible = −10）で差が +5 になり、何もない場所に遮蔽マスクが出現してしまう。</li>
+    <li><b>冗長に見える 3 つ目の損失 \(L_{\text{IVM}}\) を必ず足す</b>：正解上は \(\text{IVM} = \text{AM} - \text{VM}\) なので損失 2 つで足りそうに見える。しかし原文 3.2 節の具体例どおり、amodal のロジットが 14、visible のロジットが 10 だと、どちらも確率 0.9999 なのに差が 4 になって遮蔽確率が \(1/(1+e^{-4}) = 0.982\) に誤爆する。3 本の損失でロジットの尺度を揃える必要がある。</li>
+  </ol>
+  <div class="eq">$$L = L_{\text{cls}} + L_{\text{box}} + L_{\text{AM}} + L_{\text{VM}} + L_{\text{IVM}}$$</div>
+  <p>また、Follmann ほかは真上から撮影したスーパーマーケット商品のデータセット <b>D2S amodal</b>（60 クラス）を構築し、「アモーダル注釈を一切使わず、単体物体の可視マスクを切り貼りした合成データ（<code>modal aug</code>）だけで ORCNN を学習できるか」も検証しました。</p>
+  <div class="tablewrap"><table>
+    <caption>表 B　D2S amodal（真上撮影の卓上商品）での比較（原文 Table 6、val セット）</caption>
+    <thead><tr><th>モデル</th><th class="num">全体 \(\mathrm{AP}_{\text{AV}}\)</th><th class="num">全体 \(\mathrm{AP}_{\text{A}}\)</th><th class="num">全体 \(\mathrm{AP}_{\text{V}}\)</th><th class="num">遮蔽あり \(\mathrm{AP}_{\text{V}}\)</th><th class="num">\(\mathrm{AP}_{\text{IV}}^{0.5}\)</th></tr></thead>
+    <tr><td>AmodalMRCNN-101（全体のみ）</td><td class="num">63.8</td><td class="num">72.6</td><td class="num">65.3</td><td class="num">51.6</td><td class="num">—</td></tr>
+    <tr><td>ORCNN（\(L_{\text{IV}}\) なし）</td><td class="num">34.0</td><td class="num">68.6</td><td class="num">34.7</td><td class="num">28.0</td><td class="num">0.1</td></tr>
+    <tr><td>ORCNN（\(L_{\text{V}}\) なし）</td><td class="num">11.0</td><td class="num">66.1</td><td class="num">11.1</td><td class="num">7.6</td><td class="num">5.8</td></tr>
+    <tr class="me"><td>ORCNN（クラス非依存マスクヘッド）</td><td class="num">62.3</td><td class="num">65.2</td><td class="num">71.0</td><td class="num">65.3</td><td class="num">14.7</td></tr>
+    <tr><td>ORCNN（クラス別）</td><td class="num">58.9</td><td class="num">62.1</td><td class="num">66.2</td><td class="num">58.9</td><td class="num">8.7</td></tr>
+    <tr><td>ORCNN（単体合成データのみ <code>modal aug</code>）</td><td class="num">56.3</td><td class="num">59.9</td><td class="num">62.6</td><td class="num">57.6</td><td class="num">7.8</td></tr>
+  </table></div>
+  <p>表 B から 3 つの重要な事実が読み取れます。</p>
+  <ul class="kp">
+    <li>\(L_{\text{IV}}\) や \(L_{\text{V}}\) を抜くと \(\mathrm{AP}_{\text{AV}}\) が 62.3 → 34.0 / 11.0 と崩壊する。3 損失の同時学習が不可欠。</li>
+    <li>遮蔽されている物体の可視マスク精度（遮蔽あり \(\mathrm{AP}_{\text{V}}\)）は、AmodalMRCNN（51.6）より ORCNN（65.3）が 13.7 ポイント高い。</li>
+    <li>真上撮影の卓上シーンでは、人手のアモーダル注釈を使わない <b><code>modal aug</code> だけの学習でも 56.3（フル学習の 58.9 に肉薄）</b> に届いている。一方で遮蔽マスク単体の \(\mathrm{AP}_{\text{IV}}^{0.5}\) は 14.7 と低く、小さな隠れ領域を正確に当てる難しさも露わになった。</li>
+  </ul>
+</section>
+
+<section id="area">
+  <h2><span class="no">06</span>「面積だけで断片か本体かを判断する」設計の限界と再設計</h2>
+  <p class="src">ORCNN・BCNet の視点から見た、下流トラッカー設計の問い直し</p>
+  <p>実務の追跡システムでは、ノイズやちぎれた断片を弾くために「可視マスクの面積が規定面積の 85% 以上なら完全な物体、50% 未満の重なり断片なら吸収する」といった<b>面積しきい値ルール</b>がよく使われます。しかし、可視マスクしか持たない限り、このルールには根本的な曖昧さが残ります。</p>
+  <dl class="facts">
+    <dt>ちぎれか、重なりか</dt><dd>可視面積が標準の 60% しかないとき、「検出が壊れた偽断片」なのか「上に別の物体が 40% 被さった本物」なのか、面積だけでは区別できない。</dd>
+    <dt>面積超過の正体</dt><dd>面積が 1.4 倍を超えたとき、「2 枚の同クラス物体が 1 マスクに融合した」のか「背景や反射を巻き込んだ」のかも、単層の可視マスクでは切り分けられない。</dd>
+    <dt>アモーダルが変える判断</dt><dd>1 つのインスタンスごとに<b>可視マスク \(M_V\)</b> と<b>全体マスク \(M_A\)</b> を両方持てば、<b>遮蔽率 \(1 - |M_V|/|M_A|\)</b> と<b>本来の推定サイズ \(|M_A|\)</b> を分離できる。「全体サイズは規定の長方形と一致しており、ただ 40% が隠れているだけの本物」と「そもそもサイズがおかしい偽物」を別の軸で判定できるようになる。</dd>
+  </dl>
+  <div class="us"><b>1 段モデルへの実装ヒント</b>RTMDet-Ins のような動的畳み込み方式でも、マスク予測の最終出力チャネルを 1 本（可視のみ）から 2 本（可視＋全体）に増やすだけで、ORCNN と同じ「単一順伝播での同時出力」の設計図が描けます。しかも、物体の物理サイズが決まっている卓上タスク（カードや定型部品）では、単体切り貼りの合成データだけで引き算前（amodal）と引き算後（modal）の正解ペアを自動で量産できます。</div>
+</section>
+</article>

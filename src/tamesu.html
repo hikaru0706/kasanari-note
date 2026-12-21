@@ -1,0 +1,100 @@
+<!--title: 試す ― 重なり NMS と HOTA 分解をブラウザで動かす-->
+<!--desc: 扇形・V 字・縦階段に重なった 2〜5 枚の矩形で、標準 NMS・Soft-NMS（線形／ガウス）・回転枠 OBB NMS のどれが残りどれが消えるかをリアルタイムに比べる実験と、検出漏れ・誤検出・ID 切替が MOTA・IDF1・HOTA（DetA・AssA）をどう動かすかを確かめる分解器。-->
+<div class="hero">
+  <p class="eyebrow">試す ・ 厳密な多角形クリッピングと式そのままでブラウザ計算</p>
+  <h1>重なり NMS と HOTA を動かす</h1>
+  <p class="lead">式を読んだだけでは、角度や重なりを少し変えたときに何が起きるかの手触りが残りません。ここでは 2 つの実験をブラウザ上で直接動かせます。1 つ目は<b>扇形・V 字・縦階段に重なった長方形での NMS 比較</b>（軸平行枠 HBB vs 回転枠 OBB、標準 NMS vs Soft-NMS）、2 つ目は<b>HOTA の DetA・AssA 分解</b>です。</p>
+</div>
+
+<nav class="toc"><strong>このページ</strong><ol>
+  <li><a href="#nms-lab">実験 1：扇形・V 字の重なりと NMS</a></li>
+  <li><a href="#nms-read">実験 1 の見どころ</a></li>
+  <li><a href="#hota-lab">実験 2：HOTA の DetA・AssA 分解器</a></li>
+  <li><a href="#hota-read">実験 2 の見どころ</a></li>
+</ol></nav>
+
+<article>
+<section id="nms-lab">
+  <h2><span class="no">01</span>実験 1：扇形・V 字の重なりと NMS</h2>
+  <p class="src"><a href="/nms">Soft-NMS（Bodla ほか 2017）</a>と、軸平行枠（HBB）vs 回転枠（OBB）の厳密多角形 IoU（Sutherland–Hodgman 法）</p>
+  <p>同じ大きさの長方形（比 1 : 1.45）を 2〜5 枚重ね、さらに 1 枚目の近くに少しずれた「偽の重複候補（点線）」を 1 個混ぜています。配置・重なり量・手法を切り替えて、<b>本物の 2 枚目以降が生き残るか、重複候補がちゃんと落ちるか</b>を見てください。</p>
+  <div class="lab" id="knms">
+    <div class="bar">
+      <span class="seg" role="group" aria-label="配置プリセット" data-g="layout">
+        <button type="button" data-v="v" aria-pressed="true">斜め V 字（2 枚）</button>
+        <button type="button" data-v="fan5" aria-pressed="false">5 枚扇形</button>
+        <button type="button" data-v="stair" aria-pressed="false">縦階段（4 枚）</button>
+      </span>
+      <span class="seg" role="group" aria-label="NMS 手法" data-g="mode">
+        <button type="button" data-v="hard-hbb" aria-pressed="true">標準 NMS（HBB）</button>
+        <button type="button" data-v="lin-hbb" aria-pressed="false">Soft 線形（HBB）</button>
+        <button type="button" data-v="gau-hbb" aria-pressed="false">Soft ガウス（HBB）</button>
+        <button type="button" data-v="hard-obb" aria-pressed="false">標準 NMS（回転枠 OBB）</button>
+      </span>
+    </div>
+    <div class="calc" style="margin-top:12px">
+      <label><b>ずらし幅（小さいほど密）</b><input type="range" min="16" max="85" step="1" value="38" data-k="step"><span class="v" data-v="step"></span></label>
+      <label><b>傾き・開き角</b><input type="range" min="0" max="50" step="1" value="28" data-k="ang"><span class="v" data-v="ang"></span></label>
+      <label><b>NMS しきい値 \(N_t\) / \(\sigma\)</b><input type="range" min="0.15" max="0.85" step="0.05" value="0.50" data-k="th"><span class="v" data-v="th"></span></label>
+      <label><b>最終スコアしきい値</b><input type="range" min="0.10" max="0.80" step="0.05" value="0.35" data-k="cut"><span class="v" data-v="cut"></span></label>
+    </div>
+    <div id="knms-svg" style="margin-top:12px"></div>
+    <p class="read" id="knms-read"></p>
+    <div class="stat">
+      <div>生き残った本物<b class="hit" id="knms-tp"></b></div>
+      <div>消された本物（見逃し）<b id="knms-fn"></b></div>
+      <div>残った偽重複（FP）<b id="knms-fp"></b></div>
+      <div>隣接 2 枚の HBB / OBB IoU<b id="knms-iou"></b></div>
+    </div>
+  </div>
+</section>
+
+<section id="nms-read">
+  <h2><span class="no">02</span>実験 1 の見どころ</h2>
+  <ul class="kp">
+    <li><b>斜め V 字（2 枚）で傾きを 30〜45° にする</b>：実物どうしの回転枠 OBB IoU は 0.25 程度しかないのに、点線で描いた軸平行枠（HBB）の IoU は 0.55 を超えます。標準 NMS（HBB、\(N_t=0.5\)）だと 2 枚目の本物が即死します。</li>
+    <li><b>同じ配置のまま「Soft ガウス（HBB）」に切り替える</b>：2 枚目のスコアは 0 にならず 0.4〜0.5 付近に減衰して生き残ります。一方、1 枚目に密着した偽重複（IoU &gt; 0.85）は強く減衰して最終スコアしきい値（0.35）の下へ落ちます。</li>
+    <li><b>5 枚扇形でずらし幅を 24〜34 に詰める</b>：標準 NMS（HBB）は 5 枚中 2〜3 枚を消しますが、回転枠 OBB なら余白が消えて実重なりだけで判定できるため、ほとんどの本物が残ります。</li>
+  </ul>
+</section>
+
+<section id="hota-lab">
+  <h2><span class="no">03</span>実験 2：HOTA の DetA・AssA 分解器</h2>
+  <p class="src"><a href="/tsuiseki#hota">HOTA（Luiten ほか 2021）</a>の式 (13)–(27) を 1 本の正解軌道（100 フレーム）で計算</p>
+  <p>100 フレーム存在する 1 つの物体を追跡したとき、「検出できたフレーム数（TP）」「余計な誤検出（FP）」「ID が何回切り替わったか（均等分割）」を動かして、<b>MOTA・IDF1・HOTA・DetA・AssA</b> がどう食い違うかを見ます（原文 Fig. 1 の一般化）。</p>
+  <div class="lab" id="khota">
+    <div class="bar">
+      <span class="seg" role="group" aria-label="論文 Fig. 1 の例" data-g="preset">
+        <button type="button" data-v="A" aria-pressed="false">論文 A（検出 50・切替 0）</button>
+        <button type="button" data-v="B" aria-pressed="false">論文 B（検出 70・切替 1）</button>
+        <button type="button" data-v="C" aria-pressed="true">論文 C（検出 100・切替 3）</button>
+        <button type="button" data-v="fp" aria-pressed="false">誤検出が多い例</button>
+      </span>
+    </div>
+    <div class="calc" style="margin-top:12px">
+      <label><b>検出できたフレーム（TP / 100）</b><input type="range" min="10" max="100" step="5" value="100" data-k="tp"><span class="v" data-v="tp"></span></label>
+      <label><b>余計な誤検出（FP）</b><input type="range" min="0" max="50" step="5" value="0" data-k="fp"><span class="v" data-v="fp"></span></label>
+      <label><b>ID 切替の回数（IDSW）</b><input type="range" min="0" max="9" step="1" value="3" data-k="sw"><span class="v" data-v="sw"></span></label>
+    </div>
+    <div id="khota-svg" style="margin-top:12px"></div>
+    <p class="read" id="khota-read"></p>
+    <div class="stat">
+      <div>HOTA（総合）<b class="hit" id="khota-hota"></b></div>
+      <div>DetA（検出）<b id="khota-deta"></b></div>
+      <div>AssA（対応付け）<b id="khota-assa"></b></div>
+      <div>MOTA（従来：検出偏重）<b id="khota-mota"></b></div>
+      <div>IDF1（従来：対応付け偏重）<b id="khota-idf1"></b></div>
+    </div>
+  </div>
+</section>
+
+<section id="hota-read">
+  <h2><span class="no">04</span>実験 2 の見どころ</h2>
+  <ul class="kp">
+    <li><b>論文 A・B・C のボタンを押す</b>：3 つとも HOTA は約 <b>50%</b>（B は厳密に 49.5%）なのに、MOTA は 50.0% → 69.0% → 97.0% と急上昇し、標準定義の IDF1（\(2\,\mathrm{IDTP}/(|\mathrm{GT}|+|\mathrm{Pr}|)\)）は 66.7% → 41.2% → 25.0% と急落します（原文 Fig. 1 の B は 52% と記されているが、未対応断片を含めた標準式では \(70/170=41.2\%\)）。</li>
+    <li><b>検出 100 のまま ID 切替を 0 → 3 に増やす</b>：MOTA は 100% → 97% と 3 ポイントしか下がらないため、致命的な ID 崩壊を見逃します。HOTA は 100% → 50%（DetA 100%・AssA 25%）と表示し、「検出器ではなく追跡器（対応付け）が壊れている」ことを一目で示します。</li>
+    <li><b>切替 0 のまま TP を 100 → 50 に下げる</b>：DetA が 50% に落ち、同時に未検出の 50 フレームが FNA に入るため AssA も 50% に落ちます。逆に FP を増やすと、偽の検出が DetPr を下げる様子もすぐ見えます。</li>
+  </ul>
+</section>
+</article>
+<script defer src="/lab/tamesu.js"></script>

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>重なりを消さない後処理 ― Soft-NMS（Bodla ほか 2017）と回転枠｜重なりを読む</title>
+<meta name="description" content="標準 NMS が重なった 2 枚目以降の物体を消してしまう理由と、スコアを 0 にせず連続的に減衰させる Soft-NMS（Bodla ほか ICCV 2017）の式と性質を読む。さらに、斜めに重なる細長い物体で軸平行枠（HBB）の IoU が膨らむ幾何学的限界と回転枠（OBB）の違いを整理する。">
+<link rel="canonical" href="https://kasanari-note.web.app/nms">
+<meta property="og:title" content="重なりを消さない後処理 ― Soft-NMS（Bodla ほか 2017）と回転枠｜重なりを読む">
+<meta property="og:description" content="標準 NMS が重なった 2 枚目以降の物体を消してしまう理由と、スコアを 0 にせず連続的に減衰させる Soft-NMS（Bodla ほか ICCV 2017）の式と性質を読む。さらに、斜めに重なる細長い物体で軸平行枠（HBB）の IoU が膨らむ幾何学的限界と回転枠（OBB）の違いを整理する。">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://kasanari-note.web.app/nms">
+<meta property="og:image" content="https://kasanari-note.web.app/og.png">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=BIZ+UDPMincho:wght@400;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/katex.min.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/contrib/auto-render.min.js" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\(',right:'\\)',display:false}],throwOnError:false,macros:{'\\R':'\\mathbb{R}','\\E':'\\mathbb{E}','\\N':'\\mathcal{N}','\\IoU':'\\operatorname{IoU}'}})"></script>
+<link rel="stylesheet" href="/style.css">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="google-site-verification" content="Vni--_pF_s9ADA-xtSbt_DIjOcew5CdUhflgkWiizew">
+<meta property="og:site_name" content="重なりを読む">
+<meta property="og:locale" content="ja_JP">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "重なりを消さない後処理 ― Soft-NMS（Bodla ほか 2017）と回転枠｜重なりを読む", "url": "https://kasanari-note.web.app/nms", "inLanguage": "ja", "isPartOf": {"@type": "WebSite", "name": "重なりを読む", "url": "https://kasanari-note.web.app/"}, "description": "標準 NMS が重なった 2 枚目以降の物体を消してしまう理由と、スコアを 0 にせず連続的に減衰させる Soft-NMS（Bodla ほか ICCV 2017）の式と性質を読む。さらに、斜めに重なる細長い物体で軸平行枠（HBB）の IoU が膨らむ幾何学的限界と回転枠（OBB）の違いを整理する。"}</script>
+</head>
+<body>
+<header class="site"><div class="wrap"><a class="logo" href="/">重なりを読む<span>重なった物体を、分け、追い、測る 10 本の論文</span></a><nav><a href="/">トップ</a><a href="/gousei">合成</a><a href="/nms" aria-current="page">NMS</a><a href="/shaei">遮蔽</a><a href="/wariate">割当と点数</a><a href="/tsuiseki">追跡と評価</a><a href="/unyou">注釈と幾何</a><a href="/tamesu">試す</a><a href="/bunken">文献</a></nav></div></header>
+<main class="wrap">
+<div class="hero">
+  <p class="eyebrow">Bodla, Singh, Chellappa, Davis (ICCV 2017) ・ arXiv:1704.04503</p>
+  <h1>重なりを消さない後処理</h1>
+  <p class="lead">1 段検出器（RTMDet など）は同じ物体の周囲に何個もの候補箱を出すため、最後に Non-Maximum Suppression（NMS）で重複を 1 つに絞ります。ところが、2 つの物体がすぐ隣で重なっていると、NMS は「2 枚目の本物の物体」まで重複とみなして消してしまいます。Soft-NMS は、学習を一切やり直さず、推論のたった 1 行を変えるだけでこの問題に切り込みます。</p>
+</div>
+
+<nav class="toc"><strong>このページ</strong><ol>
+  <li><a href="#problem">なぜ標準 NMS は 2 枚目を消すのか</a></li>
+  <li><a href="#eq">Soft-NMS の式（線形とガウス）</a></li>
+  <li><a href="#numbers">論文の数字と計算量</a></li>
+  <li><a href="#obb">軸平行枠（HBB）の限界と回転枠（OBB）</a></li>
+  <li><a href="#design">実務で試すときの勘所</a></li>
+</ol></nav>
+
+<article>
+<section id="problem">
+  <h2><span class="no">01</span><span class="q">問</span>なぜ標準 NMS は重なった 2 枚目を消してしまうのか</h2>
+  <p class="src">Bodla ほか, ICCV 2017（arXiv:1704.04503）1 章・3 章</p>
+  <p>標準の貪欲 NMS（Greedy NMS）は、もっともスコアの高い箱 \(M\) を採用したあと、残っているすべての候補箱 \(b_i\) について \(M\) との重なり度合い \(\IoU(M, b_i)\) を測り、しきい値 \(N_t\) を超えたらスコアを容赦なく 0 にして捨てます。</p>
+  <div class="eq"><div class="eqrow">$$s_i = \begin{cases} s_i, & \IoU(M, b_i) < N_t \\ 0, & \IoU(M, b_i) \ge N_t \end{cases}$$</div></div>
+  <p>この「0 かそのままか」という階段関数には、逃げ場のないトレードオフがあります。</p>
+  <ul class="kp">
+    <li>\(N_t\) を<b>低く</b>する（例：0.3〜0.5）と、同じ物体の二重検出は確実に消えるが、隣に重なった別の物体の候補まで \(\IoU \ge N_t\) に引っかかって<b>丸ごと消える（見逃し・再現率の低下）</b>。</li>
+    <li>\(N_t\) を<b>高く</b>する（例：0.75 以上）と、重なった物体は残るが、同じ物体に対して少しずれた偽の箱がいくつも生き残り<b>誤検出（FP）が増える</b>。</li>
+  </ul>
+  <p>とくに、同じ種類の物体が密集している場面や、細長い物体が斜め V 字や扇形に重なっている場面では、2 枚目の本物の候補が \(M\) と高い IoU を持つため、標準 NMS は構造的に 2 枚目以降を殺してしまいます。</p>
+</section>
+
+<section id="eq">
+  <h2><span class="no">02</span><span class="q">問</span>「1 行の変更」とは何か（線形減衰とガウス減衰）</h2>
+  <p class="src">Bodla ほか, ICCV 2017, 3 章「Soft-NMS」</p>
+  <p>Soft-NMS の核心は、\(\IoU(M, b_i)\) が大きい箱を即座に 0 にするのではなく、<b>重なりの大きさに応じてスコア \(s_i\) を減衰（decay）させる</b>ことです。もし \(b_i\) が本当に同じ物体の重複なら \(\IoU\) は 1 に近くスコアは急落して下位に沈みますが、隣の別物体なら \(\IoU\) は中程度なのでスコアは下がりつつも 0 にはならず、最終的な候補リストに残れます。</p>
+  <p>論文は 2 つの減衰関数を提案しています。</p>
+  <div class="eq"><div class="eqrow">$$\text{線形（Linear）:}\quad s_i = \begin{cases} s_i, & \IoU(M, b_i) < N_t \\ s_i\bigl(1 - \IoU(M, b_i)\bigr), & \IoU(M, b_i) \ge N_t \end{cases}$$</div></div>
+  <div class="eq"><div class="eqrow">$$\text{ガウス（Gaussian）:}\quad s_i = s_i \exp\!\left(-\frac{\IoU(M, b_i)^2}{\sigma}\right)$$</div></div>
+  <figure class="fig">
+    <svg viewBox="0 0 720 264" role="img" aria-label="標準 NMS と Soft-NMS（線形・ガウス）のスコア減衰曲線">
+<line x1="64.0" y1="24" x2="64.0" y2="220" class="ln2" opacity="0.5"/><text x="64.0" y="238" text-anchor="middle" font-size="11" class="mono">0.0</text><line x1="64" y1="220.0" x2="674" y2="220.0" class="ln2" opacity="0.5"/><text x="56" y="224.0" text-anchor="end" font-size="11" class="mono">0.0</text><line x1="186.0" y1="24" x2="186.0" y2="220" class="ln2" opacity="0.5"/><text x="186.0" y="238" text-anchor="middle" font-size="11" class="mono">0.2</text><line x1="64" y1="180.8" x2="674" y2="180.8" class="ln2" opacity="0.5"/><text x="56" y="184.8" text-anchor="end" font-size="11" class="mono">0.2</text><line x1="308.0" y1="24" x2="308.0" y2="220" class="ln2" opacity="0.5"/><text x="308.0" y="238" text-anchor="middle" font-size="11" class="mono">0.4</text><line x1="64" y1="141.6" x2="674" y2="141.6" class="ln2" opacity="0.5"/><text x="56" y="145.6" text-anchor="end" font-size="11" class="mono">0.4</text><line x1="430.0" y1="24" x2="430.0" y2="220" class="ln2" opacity="0.5"/><text x="430.0" y="238" text-anchor="middle" font-size="11" class="mono">0.6</text><line x1="64" y1="102.4" x2="674" y2="102.4" class="ln2" opacity="0.5"/><text x="56" y="106.4" text-anchor="end" font-size="11" class="mono">0.6</text><line x1="552.0" y1="24" x2="552.0" y2="220" class="ln2" opacity="0.5"/><text x="552.0" y="238" text-anchor="middle" font-size="11" class="mono">0.8</text><line x1="64" y1="63.2" x2="674" y2="63.2" class="ln2" opacity="0.5"/><text x="56" y="67.2" text-anchor="end" font-size="11" class="mono">0.8</text><line x1="674.0" y1="24" x2="674.0" y2="220" class="ln2" opacity="0.5"/><text x="674.0" y="238" text-anchor="middle" font-size="11" class="mono">1.0</text><line x1="64" y1="24.0" x2="674" y2="24.0" class="ln2" opacity="0.5"/><text x="56" y="28.0" text-anchor="end" font-size="11" class="mono">1.0</text>
+<rect x="64" y="24" width="610" height="196" class="ln"/>
+<line x1="399.5" y1="24" x2="399.5" y2="220" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 2"/>
+<path d="M 64.0,43.6 L 369.0,43.6 L 369.0,220.0 L 674.0,220.0" fill="none" stroke="var(--ink)" stroke-width="2" stroke-dasharray="6 4"/>
+<path d="M 64.0,43.6 L 247.0,43.6 L 247.0,96.5 L 674.0,220.0" fill="none" stroke="var(--ai)" stroke-width="2.2"/>
+<path d="M 64.0,43.6 L 70.1,43.6 L 76.2,43.7 L 82.3,43.9 L 88.4,44.2 L 94.5,44.5 L 100.6,44.9 L 106.7,45.3 L 112.8,45.8 L 118.9,46.4 L 125.0,47.1 L 131.1,47.8 L 137.2,48.6 L 143.3,49.5 L 149.4,50.4 L 155.5,51.4 L 161.6,52.4 L 167.7,53.5 L 173.8,54.7 L 179.9,55.9 L 186.0,57.2 L 192.1,58.5 L 198.2,59.9 L 204.3,61.3 L 210.4,62.8 L 216.5,64.3 L 222.6,65.9 L 228.7,67.5 L 234.8,69.2 L 240.9,70.9 L 247.0,72.7 L 253.1,74.4 L 259.2,76.3 L 265.3,78.1 L 271.4,80.0 L 277.5,81.9 L 283.6,83.9 L 289.7,85.9 L 295.8,87.8 L 301.9,89.9 L 308.0,91.9 L 314.1,94.0 L 320.2,96.0 L 326.3,98.1 L 332.4,100.2 L 338.5,102.3 L 344.6,104.5 L 350.7,106.6 L 356.8,108.7 L 362.9,110.9 L 369.0,113.0 L 375.1,115.1 L 381.2,117.3 L 387.3,119.4 L 393.4,121.5 L 399.5,123.7 L 405.6,125.8 L 411.7,127.9 L 417.8,130.0 L 423.9,132.1 L 430.0,134.1 L 436.1,136.2 L 442.2,138.2 L 448.3,140.2 L 454.4,142.2 L 460.5,144.2 L 466.6,146.2 L 472.7,148.1 L 478.8,150.0 L 484.9,151.9 L 491.0,153.8 L 497.1,155.6 L 503.2,157.5 L 509.3,159.2 L 515.4,161.0 L 521.5,162.7 L 527.6,164.4 L 533.7,166.1 L 539.8,167.8 L 545.9,169.4 L 552.0,171.0 L 558.1,172.5 L 564.2,174.0 L 570.3,175.5 L 576.4,177.0 L 582.5,178.4 L 588.6,179.8 L 594.7,181.2 L 600.8,182.5 L 606.9,183.8 L 613.0,185.1 L 619.1,186.3 L 625.2,187.5 L 631.3,188.7 L 637.4,189.9 L 643.5,191.0 L 649.6,192.1 L 655.7,193.1 L 661.8,194.2 L 667.9,195.2 L 674.0,196.1" fill="none" stroke="var(--shu)" stroke-width="2.6"/>
+
+<circle cx="399.5" cy="123.7" r="4.2" style="fill:var(--shu)"/>
+<circle cx="399.5" cy="140.6" r="4.2" style="fill:var(--ai)"/>
+<circle cx="399.5" cy="220.0" r="4.2" style="fill:var(--ink)"/>
+
+<text x="407.5" y="119.7" font-size="11" class="mono" style="fill:var(--shu)">IoU=0.55: ガウス 0.491</text>
+<text x="407.5" y="152.6" font-size="11" class="mono" style="fill:var(--ai)">線形 0.405</text>
+<text x="407.5" y="214.0" font-size="11" class="mono" style="fill:var(--ink)">標準 NMS 0.000（消滅）</text>
+
+<text x="369.0" y="258" text-anchor="middle" font-size="12">採用箱 M との重なり IoU(M, bᵢ)</text>
+<text x="18" y="122.0" text-anchor="middle" font-size="12" transform="rotate(-90 18 122.0)">減衰後スコア sᵢ</text>
+
+<line x1="90" y1="14" x2="118" y2="14" stroke="var(--ink)" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="124" y="18" font-size="11">標準 NMS (Nₜ=0.5)</text>
+<line x1="252" y1="14" x2="280" y2="14" stroke="var(--ai)" stroke-width="2.2"/>
+<text x="286" y="18" font-size="11">Soft-NMS 線形 (Nₜ=0.3)</text>
+<line x1="440" y1="14" x2="468" y2="14" stroke="var(--shu)" stroke-width="2.6"/>
+<text x="474" y="18" font-size="11">Soft-NMS ガウス (σ=0.5)</text>
+</svg>
+    <figcaption><b>図 1</b>元のスコア \(s_i = 0.90\) の候補箱が、採用箱 \(M\) との IoU によってどう減衰するか。標準 NMS（\(N_t=0.5\)）は IoU = 0.5 で突然 0 に落ちる。線形は \(N_t=0.3\) から傾き \(-1\) で落ちるが不連続点が残る。ガウス（\(\sigma=0.5\)）は IoU = 0 から滑らかに下がり、IoU = 0.6 でも 0.44 程度が残る。</figcaption>
+  </figure>
+  <p>論文が重視するのは 2 つの性質です。</p>
+  <ol class="kp">
+    <li><b>連続性</b>：線形減衰は \(N_t\) の境界で段差（不連続）が生じ、わずかな箱のずれで順位が急変する。ガウス減衰は \(\IoU = 0\) で係数 1、\(\IoU\) が増えるほど滑らかに下がり、不連続がない。</li>
+    <li><b>学習なし・1 行で差し替え可能</b>：標準 NMS の <code>if iou &gt;= Nt: scores[i] = 0</code> を減衰式 1 行に書き換えて、減衰後に次の最大スコアを選び直すだけで動く。</li>
+  </ol>
+  <aside class="side"><b>注</b>手元の計算（<code>tools/verify.py</code>）では、元のスコア 0.90 の候補が IoU = 0.55 で重なったとき、標準 NMS（\(N_t=0.5\)）は 0.00、線形（\(N_t=0.3\)）は 0.405、ガウス（\(\sigma=0.5\)）は 0.491 になる。</aside>
+</section>
+
+<section id="numbers">
+  <h2><span class="no">03</span><span class="q">問</span>どれくらい効き、計算量は増えるのか</h2>
+  <p class="src">Bodla ほか, ICCV 2017, 3 章・4 章（Table 1・Table 2）</p>
+  <p>計算量は標準 NMS と同じ \(O(N^2)\) です（\(N\) は候補箱の数）。各ステップで最大スコアの箱を取り出し、残りの箱との IoU を計算してスコアを更新するだけなので、候補数が数百個なら 1 枚あたり 1 ms 未満で終わります。ただし、標準 NMS のように「途中で配列から消して件数を減らす」ことができないため、実用上は最終スコアしきい値（例：0.001 や 0.05）を下回った候補を途中で落とします。</p>
+  <div class="tablewrap"><table>
+    <caption>表 A　学習済みモデルの後処理だけを変えたときの改善（原文 Table 1・Table 2 の報告値）</caption>
+    <thead><tr><th>データセット・モデル</th><th>標準 NMS</th><th>Soft-NMS（ガウス \(\sigma=0.5\)）</th><th class="num">差</th></tr></thead>
+    <tr><td>MS-COCO（R-FCN）</td><td>標準（\(N_t=0.3\)）</td><td>ガウス減衰</td><td class="num">+1.3 AP</td></tr>
+    <tr><td>MS-COCO（Faster R-CNN）</td><td>標準（\(N_t=0.3\)）</td><td>ガウス減衰</td><td class="num">+1.1 AP</td></tr>
+    <tr class="me"><td>MS-COCO（Deformable R-FCN）</td><td>39.8 AP</td><td>40.9 AP</td><td class="num">+1.1 AP</td></tr>
+    <tr><td>PASCAL VOC 2007（R-FCN / Faster R-CNN）</td><td>COCO 方式 mAP</td><td>ガウス減衰</td><td class="num">+1.7 mAP</td></tr>
+  </table></div>
+  <p>クラス別に見ると、シマウマ・キリン・羊・馬のように<b>同種が群れて重なりやすいクラス</b>で +3〜+6 AP という大きな伸びが出ています。逆に単独で離れて写るクラスでは変化はわずかです。</p>
+</section>
+
+<section id="obb">
+  <h2><span class="no">04</span><span class="q">問</span>それでも残る限界 ― 軸平行枠（HBB）と回転枠（OBB）</h2>
+  <p class="src">水平外接矩形（HBB）の幾何学と、回転検出器（RTMDet-R など）との比較</p>
+  <p>Soft-NMS は強力ですが、<b>そもそも「何の IoU で重なりを測っているか」</b>に落とし穴があります。通常の検出器・インスタンス分割器（RTMDet-Ins を含む）は、NMS の入力として画像軸に平行な矩形（HBB：Horizontal Bounding Box）を使います。</p>
+  <p>細長い長方形（たとえば縦横比 1 : 1.4〜1 : 2 の札や板）を 45 度傾けて V 字や扇形に並べると、物体どうしの実際の重なり面積は小さくても、それぞれを囲む<b>軸平行の箱（HBB）には巨大な余白</b>が生まれ、2 つの HBB が大きく重なります。</p>
+  <figure class="fig">
+    <svg viewBox="0 0 720 250" role="img" aria-label="軸平行枠 HBB と回転枠 OBB での IoU の違い">
+<text x="172" y="22" text-anchor="middle" font-size="13" font-weight="700">軸平行枠（HBB）で測る</text>
+<rect x="127.8" y="63.8" width="88.5" height="124.5" fill="var(--shu-soft)" stroke="none"/>
+<polygon points="169.6,63.8 216.2,110.4 138.4,188.2 91.8,141.6" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.4" opacity="0.8"/>
+<polygon points="205.6,63.8 252.2,110.4 174.4,188.2 127.8,141.6" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.4" opacity="0.8"/>
+<rect x="91.8" y="63.8" width="124.5" height="124.5" fill="none" stroke="var(--ai)" stroke-width="1.8" stroke-dasharray="5 3"/>
+<rect x="127.8" y="63.8" width="124.5" height="124.5" fill="none" stroke="var(--shu)" stroke-width="1.8" stroke-dasharray="5 3"/>
+<text x="172" y="226" text-anchor="middle" font-size="12.5" class="mono" style="fill:var(--shu)">HBB IoU = 0.551（余白が重なり過大）</text>
+
+<line x1="360" y1="16" x2="360" y2="236" class="ln2"/>
+
+<text x="536" y="22" text-anchor="middle" font-size="13" font-weight="700">回転枠（OBB / マスク）で測る</text>
+<polygon points="533.6,63.8 580.2,110.4 502.4,188.2 455.8,141.6" fill="var(--ai-soft)" stroke="var(--ai)" stroke-width="1.8"/>
+<polygon points="569.6,63.8 616.2,110.4 538.4,188.2 491.8,141.6" fill="var(--paper)" fill-opacity="0.7" stroke="var(--ink)" stroke-width="1.8"/>
+<polygon points="491.8,141.6 551.6,81.8 580.2,110.4 520.4,170.2" fill="var(--shu)" fill-opacity="0.32" stroke="var(--shu)" stroke-width="1.6"/>
+<text x="536" y="226" text-anchor="middle" font-size="12.5" class="mono" style="fill:var(--ai)">OBB IoU = 0.309（実物どうしの重なりだけ）</text>
+</svg>
+    <figcaption><b>図 2</b>斜めに少しだけ重なった 2 枚の長方形。実際の物体（回転枠 OBB）どうしの IoU は小さいのに、軸平行の外接矩形（HBB）にすると余白が重なり合い、IoU が一気に跳ね上がる。手元の厳密計算（幅 66・高さ 110・傾き 45°・横ずれ 36）では、実物どうしの OBB IoU が 0.309 なのに、HBB IoU は 0.551 に達する。</figcaption>
+  </figure>
+  <p>この現象が起きると、2 つの問題が同時に発生します。</p>
+  <ol class="kp">
+    <li><b>HBB の IoU が過大になる</b>：標準 NMS は即座に 2 枚目を消す。Soft-NMS なら消滅は避けられるが、本来不要なはずの強いスコア減衰を受けてしまい、後段のスコアしきい値や重み付き投票で不利になる。</li>
+    <li><b>特徴抽出の窓（RoI）に隣の物体が丸ごと入る</b>：2 段目のマスク予測ヘッドが HBB の内側を切り出す場合、背景どころか隣の別物体が面積の大半を占めてしまい、マスクの融合が起きやすくなる（<a href="/shaei">次のページ</a>）。</li>
+  </ol>
+  <p>これに対する幾何学的な解法が、角度 \(\theta\) を含めた 5 パラメータ \((x, y, w, h, \theta)\) で箱を予測し、<b>回転矩形どうしの多角形 IoU（Rotated NMS）</b> で重複除去する回転物体検出（RTMDet-R など）や、マスクの領域そのもので IoU を測る <b>Mask NMS</b> です。</p>
+</section>
+
+<section id="design">
+  <h2><span class="no">05</span>実務で試すときの勘所</h2>
+  <ul class="kp">
+    <li><b>最初の一歩は学習ゼロの Soft-NMS 比較</b>：既存の重みのまま、推論の NMS だけ「標準 NMS / Soft-NMS（ガウス \(\sigma=0.3, 0.5\)) / クラス非依存かクラス別か」を差し替えて、重なりシーンでの再現率（Recall）と誤検出（FP）のトレードオフを測る。</li>
+    <li><b>最終スコアしきい値との組み合わせに注意</b>：Soft-NMS は重複を 0 にせず小さいスコアで残す。そのため、後段のトラッカーが低スコア候補まで全部受け取る設定だと、同じ物体から生まれた 2 番目の減衰候補が偽トラックを作ることがある。減衰後のしきい値と <a href="/tsuiseki">HOTA</a> の DetPr / DetRe をセットで見る。</li>
+    <li><b>斜め密集が多いなら Mask NMS や回転枠へ</b>：インスタンス分割器ならすでにマスクを出しているため、HBB の NMS で落とす前に緩めのしきい値で残し、マスクどうしの IoU（あるいは回転外接矩形 OBB の IoU）で最終整理する手も現実的。実際の違いは <a href="/tamesu">試すページ</a> で動かして確かめられる。</li>
+  </ul>
+</section>
+</article>
+
+<nav class="pager"><a href="/gousei"><small>← 前へ</small>重なりを合成して学ぶ</a><a class="next" href="/shaei"><small>次へ →</small>2 層とアモーダル</a></nav>
+</main>
+<footer><div class="wrap">重なりを読む ・ 物体が重なり・隠れ合う場面での検出・分割・追跡・較正を扱う 10 テーマ（12 論文）を、原文の式と表から日本語でまとめた精読ノートです。数字は原文の表・本文から取り、出典を各節の頭に書いています。図は原文のものを写さず、式と数字から描き直しました。<br>関連：<a href="https://rtmdet-note.web.app/">RTMDet を読む</a>・<a href="https://detr-note.web.app/">DETR を読む</a>・<a href="https://kurabekata-note.web.app/">比べ方を読む</a>・<a href="https://kalman-note.web.app/">カルマンフィルタ・ノート</a></div></footer>
+<nav class="sister-sites" aria-label="姉妹サイト" style="clear:both;max-width:60rem;margin:2.5rem auto 1rem;padding:0 16px;font-size:13px;line-height:2;text-align:center;opacity:.75"><span style="margin-right:.4em">姉妹サイト：</span><a href="https://manabi-no-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">学びのノート（AI・暗号・哲学・英語・数学）</a> <a href="https://tegaki-oss.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">手で書く OSS（AI に書かせない約束のあるオープンソースと最初の課題）</a> <a href="https://ai-mure.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">AIを群れで回す（Claude Code の力を引き出す設計図）</a> <a href="https://zaiya-ronbun.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">在野で論文を書く（大学に行かずに書きやすい分野と投稿先）</a> <a href="https://hakase-cs.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">社会人博士 CS 分野くらべ（34 分野の研究の難しさ）</a> <a href="https://kalman-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">カルマンフィルタ・ノート（数式で導く状態推定）</a> <a href="https://rtmdet-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">RTMDet を読む（実時間の検出と動的畳み込みを式と実測で）</a> <a href="https://detr-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">DETR を読む（集合として当てる検出と RT-DETR を式と実測で）</a> <a href="https://smolvla-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">SmolVLA を読む（小さなロボットの基盤モデルを式と実測で）</a> <a href="https://kurabekata-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">比べ方を読む（その差は学習の揺れより大きいか、論文で確かめる）</a> <a href="https://gpu-kaibou.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">GPU 解剖ノート（Triton のカーネルで RTX 5070 の中を読む）</a> <a href="https://ie-gpu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">GPU を家のサーバーにする（アプリのアイデアと家でやる理由）</a> <a href="https://api-zukan.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">API ずかん（無料で使える Web API）</a> <a href="https://fukuoka-tsudoi.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">福岡のつどい（勉強会・読書会・集まり）</a> <a href="https://seiho-kenzen.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">生保の健全性くらべ（ソルベンシー・マージン比率・基礎利益）</a> <a href="https://bunka-shihon.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">都道府県の文化資本くらべ（学歴・施設・ふるまいの統計）</a> <a href="https://shichoson-ranking.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">市区町村ランキング（所得・平均年齢・人口）</a> <a href="https://bijutsukan-tanoshimu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">美術館を徹底的に楽しむ（見方の技・研究・全国の美術館）</a></nav><script async src="https://unei-dash.web.app/pv.js" data-site="kasanari-note"></script>
+</body>
+</html>

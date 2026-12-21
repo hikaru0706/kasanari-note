@@ -1,0 +1,34 @@
+<svg viewBox="0 0 720 210" role="img" aria-label="Simple Copy-Paste の合成と可視マスク引き算の図">
+<defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--ink)"/></marker>
+  <marker id="ahs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--shu)"/></marker>
+</defs>
+<rect class="bx" x="12" y="28" width="165" height="145"/>
+<text x="94" y="20" text-anchor="middle" font-size="12" font-weight="700">コピー元画像 I₁（LSJ 後）</text>
+<rect x="46" y="52" width="56" height="82" rx="3" transform="rotate(-15 74 93)" fill="var(--shu-soft)" stroke="var(--shu)" stroke-width="1.8"/>
+<text x="74" y="96" text-anchor="middle" font-size="11" class="shu" font-weight="700">切り抜き α</text>
+<rect x="116" y="88" width="42" height="60" rx="3" fill="none" stroke="var(--muted)" stroke-dasharray="3 3"/>
+
+<rect class="bx" x="210" y="28" width="165" height="145"/>
+<text x="292" y="20" text-anchor="middle" font-size="12" font-weight="700">貼り付け先画像 I₂（LSJ 後）</text>
+<rect x="266" y="58" width="58" height="84" rx="3" transform="rotate(12 295 100)" fill="var(--ai-soft)" stroke="var(--ai)" stroke-width="1.8"/>
+<text x="295" y="104" text-anchor="middle" font-size="11" style="fill:var(--ai)" font-weight="700">元の物体</text>
+
+<path class="ars" d="M180,100 L206,100"/>
+<text x="193" y="92" text-anchor="middle" font-size="14" class="shu" font-weight="700">+</text>
+<path class="ar" d="M378,100 L414,100"/>
+<text x="396" y="90" text-anchor="middle" font-size="10.5" style="fill:var(--muted)">α 合成</text>
+
+<rect class="bx" x="418" y="28" width="290" height="145"/>
+<text x="563" y="20" text-anchor="middle" font-size="12" font-weight="700">合成画像 I_new と更新後の正解マスク</text>
+<rect x="468" y="58" width="58" height="84" rx="3" transform="rotate(12 497 100)" fill="var(--ai-soft)" stroke="var(--ai)" stroke-width="1.6"/>
+<rect x="444" y="54" width="56" height="82" rx="3" transform="rotate(-15 472 95)" fill="var(--paper)" stroke="var(--shu)" stroke-width="2"/>
+<text x="472" y="98" text-anchor="middle" font-size="11" class="shu" font-weight="700">上（貼付）</text>
+
+<text x="546" y="70" font-size="11.5" font-weight="700">正解マスクの更新</text>
+<text x="546" y="90" font-size="11">・上：貼ったマスクをそのまま追加</text>
+<text x="546" y="108" font-size="11" style="fill:var(--ai)">・下（可視）：元のマスク − α</text>
+<text x="546" y="126" font-size="11" style="fill:var(--muted)">・下（全体）：元のマスクを保持</text>
+<text x="546" y="144" font-size="10.5" style="fill:var(--muted)">※完全遮蔽された下物体は除外</text>
+<text x="12" y="196" font-size="11" class="mono">I_new = I₁ ⊙ α + I₂ ⊙ (1 − α)　（ガウスぼかし無しの二値マスク α でも同等の AP）</text>
+</svg>

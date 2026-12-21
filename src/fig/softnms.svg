@@ -1,0 +1,26 @@
+<svg viewBox="0 0 720 264" role="img" aria-label="標準 NMS と Soft-NMS（線形・ガウス）のスコア減衰曲線">
+<line x1="64.0" y1="24" x2="64.0" y2="220" class="ln2" opacity="0.5"/><text x="64.0" y="238" text-anchor="middle" font-size="11" class="mono">0.0</text><line x1="64" y1="220.0" x2="674" y2="220.0" class="ln2" opacity="0.5"/><text x="56" y="224.0" text-anchor="end" font-size="11" class="mono">0.0</text><line x1="186.0" y1="24" x2="186.0" y2="220" class="ln2" opacity="0.5"/><text x="186.0" y="238" text-anchor="middle" font-size="11" class="mono">0.2</text><line x1="64" y1="180.8" x2="674" y2="180.8" class="ln2" opacity="0.5"/><text x="56" y="184.8" text-anchor="end" font-size="11" class="mono">0.2</text><line x1="308.0" y1="24" x2="308.0" y2="220" class="ln2" opacity="0.5"/><text x="308.0" y="238" text-anchor="middle" font-size="11" class="mono">0.4</text><line x1="64" y1="141.6" x2="674" y2="141.6" class="ln2" opacity="0.5"/><text x="56" y="145.6" text-anchor="end" font-size="11" class="mono">0.4</text><line x1="430.0" y1="24" x2="430.0" y2="220" class="ln2" opacity="0.5"/><text x="430.0" y="238" text-anchor="middle" font-size="11" class="mono">0.6</text><line x1="64" y1="102.4" x2="674" y2="102.4" class="ln2" opacity="0.5"/><text x="56" y="106.4" text-anchor="end" font-size="11" class="mono">0.6</text><line x1="552.0" y1="24" x2="552.0" y2="220" class="ln2" opacity="0.5"/><text x="552.0" y="238" text-anchor="middle" font-size="11" class="mono">0.8</text><line x1="64" y1="63.2" x2="674" y2="63.2" class="ln2" opacity="0.5"/><text x="56" y="67.2" text-anchor="end" font-size="11" class="mono">0.8</text><line x1="674.0" y1="24" x2="674.0" y2="220" class="ln2" opacity="0.5"/><text x="674.0" y="238" text-anchor="middle" font-size="11" class="mono">1.0</text><line x1="64" y1="24.0" x2="674" y2="24.0" class="ln2" opacity="0.5"/><text x="56" y="28.0" text-anchor="end" font-size="11" class="mono">1.0</text>
+<rect x="64" y="24" width="610" height="196" class="ln"/>
+<line x1="399.5" y1="24" x2="399.5" y2="220" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 2"/>
+<path d="M 64.0,43.6 L 369.0,43.6 L 369.0,220.0 L 674.0,220.0" fill="none" stroke="var(--ink)" stroke-width="2" stroke-dasharray="6 4"/>
+<path d="M 64.0,43.6 L 247.0,43.6 L 247.0,96.5 L 674.0,220.0" fill="none" stroke="var(--ai)" stroke-width="2.2"/>
+<path d="M 64.0,43.6 L 70.1,43.6 L 76.2,43.7 L 82.3,43.9 L 88.4,44.2 L 94.5,44.5 L 100.6,44.9 L 106.7,45.3 L 112.8,45.8 L 118.9,46.4 L 125.0,47.1 L 131.1,47.8 L 137.2,48.6 L 143.3,49.5 L 149.4,50.4 L 155.5,51.4 L 161.6,52.4 L 167.7,53.5 L 173.8,54.7 L 179.9,55.9 L 186.0,57.2 L 192.1,58.5 L 198.2,59.9 L 204.3,61.3 L 210.4,62.8 L 216.5,64.3 L 222.6,65.9 L 228.7,67.5 L 234.8,69.2 L 240.9,70.9 L 247.0,72.7 L 253.1,74.4 L 259.2,76.3 L 265.3,78.1 L 271.4,80.0 L 277.5,81.9 L 283.6,83.9 L 289.7,85.9 L 295.8,87.8 L 301.9,89.9 L 308.0,91.9 L 314.1,94.0 L 320.2,96.0 L 326.3,98.1 L 332.4,100.2 L 338.5,102.3 L 344.6,104.5 L 350.7,106.6 L 356.8,108.7 L 362.9,110.9 L 369.0,113.0 L 375.1,115.1 L 381.2,117.3 L 387.3,119.4 L 393.4,121.5 L 399.5,123.7 L 405.6,125.8 L 411.7,127.9 L 417.8,130.0 L 423.9,132.1 L 430.0,134.1 L 436.1,136.2 L 442.2,138.2 L 448.3,140.2 L 454.4,142.2 L 460.5,144.2 L 466.6,146.2 L 472.7,148.1 L 478.8,150.0 L 484.9,151.9 L 491.0,153.8 L 497.1,155.6 L 503.2,157.5 L 509.3,159.2 L 515.4,161.0 L 521.5,162.7 L 527.6,164.4 L 533.7,166.1 L 539.8,167.8 L 545.9,169.4 L 552.0,171.0 L 558.1,172.5 L 564.2,174.0 L 570.3,175.5 L 576.4,177.0 L 582.5,178.4 L 588.6,179.8 L 594.7,181.2 L 600.8,182.5 L 606.9,183.8 L 613.0,185.1 L 619.1,186.3 L 625.2,187.5 L 631.3,188.7 L 637.4,189.9 L 643.5,191.0 L 649.6,192.1 L 655.7,193.1 L 661.8,194.2 L 667.9,195.2 L 674.0,196.1" fill="none" stroke="var(--shu)" stroke-width="2.6"/>
+
+<circle cx="399.5" cy="123.7" r="4.2" style="fill:var(--shu)"/>
+<circle cx="399.5" cy="140.6" r="4.2" style="fill:var(--ai)"/>
+<circle cx="399.5" cy="220.0" r="4.2" style="fill:var(--ink)"/>
+
+<text x="407.5" y="119.7" font-size="11" class="mono" style="fill:var(--shu)">IoU=0.55: ガウス 0.491</text>
+<text x="407.5" y="152.6" font-size="11" class="mono" style="fill:var(--ai)">線形 0.405</text>
+<text x="407.5" y="214.0" font-size="11" class="mono" style="fill:var(--ink)">標準 NMS 0.000（消滅）</text>
+
+<text x="369.0" y="258" text-anchor="middle" font-size="12">採用箱 M との重なり IoU(M, bᵢ)</text>
+<text x="18" y="122.0" text-anchor="middle" font-size="12" transform="rotate(-90 18 122.0)">減衰後スコア sᵢ</text>
+
+<line x1="90" y1="14" x2="118" y2="14" stroke="var(--ink)" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="124" y="18" font-size="11">標準 NMS (Nₜ=0.5)</text>
+<line x1="252" y1="14" x2="280" y2="14" stroke="var(--ai)" stroke-width="2.2"/>
+<text x="286" y="18" font-size="11">Soft-NMS 線形 (Nₜ=0.3)</text>
+<line x1="440" y1="14" x2="468" y2="14" stroke="var(--shu)" stroke-width="2.6"/>
+<text x="474" y="18" font-size="11">Soft-NMS ガウス (σ=0.5)</text>
+</svg>

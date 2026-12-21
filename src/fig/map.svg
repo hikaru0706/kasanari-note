@@ -1,0 +1,60 @@
+<svg viewBox="0 0 720 330" role="img" aria-label="重なり・遮蔽改善の 10 テーマの地図">
+<defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--ink)"/></marker>
+  <marker id="ahs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--shu)"/></marker>
+</defs>
+<text x="12" y="22" font-size="12" font-weight="700" class="shu">最優先：重なり検出・分離に直結（1〜4）</text>
+<rect class="bxs" x="12" y="32" width="160" height="72"/>
+<text x="92" y="54" text-anchor="middle" font-size="12.5" font-weight="700">1. Copy-Paste</text>
+<text x="92" y="72" text-anchor="middle" font-size="10.5" style="fill:var(--muted)">単体マスクから重なり合成</text>
+<text x="92" y="89" text-anchor="middle" font-size="10" class="mono">Ghiasi+ CVPR 2021</text>
+
+<rect class="bxs" x="190" y="32" width="160" height="72"/>
+<text x="270" y="54" text-anchor="middle" font-size="12.5" font-weight="700">2. Soft-NMS / OBB</text>
+<text x="270" y="72" text-anchor="middle" font-size="10.5" style="fill:var(--muted)">推論 1 行で 2 枚目を救う</text>
+<text x="270" y="89" text-anchor="middle" font-size="10" class="mono">Bodla+ ICCV 2017</text>
+
+<rect class="bxs" x="368" y="32" width="160" height="72"/>
+<text x="448" y="54" text-anchor="middle" font-size="12.5" font-weight="700">3. BCNet</text>
+<text x="448" y="72" text-anchor="middle" font-size="10.5" style="fill:var(--muted)">上層・下層の 2 層 GCN 分離</text>
+<text x="448" y="89" text-anchor="middle" font-size="10" class="mono">Ke+ CVPR 2021</text>
+
+<rect class="bxs" x="546" y="32" width="162" height="72"/>
+<text x="627" y="54" text-anchor="middle" font-size="12.5" font-weight="700">4. ORCNN / Amodal</text>
+<text x="627" y="72" text-anchor="middle" font-size="10.5" style="fill:var(--muted)">可視＋全体＋遮蔽を同時予測</text>
+<text x="627" y="89" text-anchor="middle" font-size="10" class="mono">Follmann+ 19 / Li+ 16</text>
+
+<path class="ars" d="M172,68 L188,68"/><path class="ars" d="M350,68 L366,68"/><path class="ars" d="M528,68 L544,68"/>
+
+<text x="12" y="132" font-size="12" font-weight="700" style="fill:var(--ai)">次点：1 段検出器（RTMDet 等）の中身（5〜6）</text>
+<rect class="bxa" x="12" y="142" width="338" height="66"/>
+<text x="181" y="164" text-anchor="middle" font-size="12.5" font-weight="700">5. OTA（最適輸送ラベル割当 → SimOTA）</text>
+<text x="181" y="182" text-anchor="middle" font-size="10.5" style="fill:var(--muted)">密集時の曖昧アンカーを大域的に解消（Ge+ CVPR 2021）</text>
+<text x="181" y="198" text-anchor="middle" font-size="10" class="mono">Sinkhorn-Knopp ・ Dynamic k ・ CrowdHuman MR 46.6%</text>
+
+<rect class="bxa" x="368" y="142" width="340" height="66"/>
+<text x="538" y="164" text-anchor="middle" font-size="12.5" font-weight="700">6. GFL / VarifocalNet（QFL・DFL・VFL）</text>
+<text x="538" y="182" text-anchor="middle" font-size="10.5" style="fill:var(--muted)">分類スコアと箱 IoU の統一・非対称損失（Li+ 20 / Zhang+ 21）</text>
+<text x="538" y="198" text-anchor="middle" font-size="10" class="mono">スコア較正 ・ 類似クラス誤読 ・ IACS 上界 74.7 AP</text>
+
+<text x="12" y="236" font-size="12" font-weight="700">底上げ：追跡・評価・注釈・カメラ幾何（7〜10）</text>
+<rect class="bx" x="12" y="246" width="160" height="70"/>
+<text x="92" y="268" text-anchor="middle" font-size="12.5" font-weight="700">7. HOTA</text>
+<text x="92" y="286" text-anchor="middle" font-size="10.5" style="fill:var(--muted)">DetA と AssA の分解評価</text>
+<text x="92" y="303" text-anchor="middle" font-size="10" class="mono">Luiten+ IJCV 2021</text>
+
+<rect class="bx" x="190" y="246" width="160" height="70"/>
+<text x="270" y="268" text-anchor="middle" font-size="12.5" font-weight="700">8. OC-SORT</text>
+<text x="270" y="286" text-anchor="middle" font-size="10.5" style="fill:var(--muted)">遮蔽復帰を観測中心で直す</text>
+<text x="270" y="303" text-anchor="middle" font-size="10" class="mono">Cao+ CVPR 2023</text>
+
+<rect class="bx" x="368" y="246" width="160" height="70"/>
+<text x="448" y="268" text-anchor="middle" font-size="12.5" font-weight="700">9. SAM 2</text>
+<text x="448" y="286" text-anchor="middle" font-size="10.5" style="fill:var(--muted)">録画から注釈下書き 8.4×</text>
+<text x="448" y="303" text-anchor="middle" font-size="10" class="mono">Ravi+ ICLR 2025</text>
+
+<rect class="bx" x="546" y="246" width="162" height="70"/>
+<text x="627" y="268" text-anchor="middle" font-size="12.5" font-weight="700">10. Zhang (2000)</text>
+<text x="627" y="286" text-anchor="middle" font-size="10.5" style="fill:var(--muted)">平面較正・歪み・高さ視差</text>
+<text x="627" y="303" text-anchor="middle" font-size="10" class="mono">IEEE TPAMI 2000</text>
+</svg>

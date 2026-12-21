@@ -1,0 +1,85 @@
+<!--title: 重なりを読む ― 重なった物体を、分け、追い、測る 10 本の論文-->
+<!--desc: 物体が重なり・隠れ合う場面でインスタンス分割と多物体追跡を強くするための 10 テーマ（12 論文）―― Simple Copy-Paste、Soft-NMS、BCNet、ORCNN、OTA、GFL/VFL、HOTA、OC-SORT、SAM 2、Zhang (2000) ――を原文の式と表、図解、ブラウザ上の実験で読む精読ノート。-->
+<div class="hero">
+  <p class="eyebrow">10 テーマ・12 本の論文を原文の式と表で読む</p>
+  <h1>重なりを読む</h1>
+  <p class="lead">単独で置かれた物体を当てるだけなら、今の 1 段インスタンス分割器は十分に速く正確です。問題が一気に難しくなるのは、<b>同じ種類の物体が 2 枚・5 枚と重なり、隠れ、動くとき</b>です。重なりで何が壊れ、どこから手を付けるべきか。データ増強・後処理・マスク構造・正例割当と品質スコア・追跡と評価・自動注釈とカメラ幾何という 6 つの層を、10 テーマ（12 本）の論文でつないで読みます。</p>
+</div>
+
+<nav class="toc"><strong>このページ</strong><ol>
+  <li><a href="#map">一枚の図で（6 つの層と 10 テーマ）</a></li>
+  <li><a href="#why">「なぜ」の一覧</a></li>
+  <li><a href="#pages">ページの順</a></li>
+  <li><a href="#read">優先度と読む順</a></li>
+  <li><a href="#rules">このノートの決まり</a></li>
+</ol></nav>
+
+<article>
+<section id="map">
+  <h2><span class="no">01</span>一枚の図で</h2>
+  <p class="src">重なり・遮蔽パイプラインの 6 層と、各層に対応する 10 テーマ（12 論文）</p>
+  <div class="tablewrap" style="margin:0">
+  <figure class="fig" style="min-width:640px">
+    <!--include: fig/map.svg-->
+    <figcaption><b>図 1</b>重なり・遮蔽の改善に関わる 10 テーマの地図。上段（朱枠）は「今すぐ重なり検出・分離の改善に直結する 4 本」、中段は「1 段検出器（RTMDet 等）の中身を深掘りする 2 本」、下段は「追跡・評価・注釈・幾何の土台を底上げする 4 本」。</figcaption>
+  </figure>
+  </div>
+  <p>重なりで起きる失敗は 1 種類ではありません。「2 枚目が消える」のか、「2 枚が 1 つの巨大マスクに融合する」のか、「下の物体が学習時に正例をもらえていない」のか、「隠れから戻った瞬間に ID が途切れる」のか、「そもそも高さの視差で座標がずれている」のか。原因の層ごとに、効く論文と処方箋がまったく異なります。</p>
+</section>
+
+<section id="why">
+  <h2><span class="no">02</span>「なぜ」の一覧</h2>
+  <p>各ページは「なぜそうなるのか・どう直すのか」という問いで組んでいます。手元の課題に近い問いから開いても構いません。</p>
+  <ol class="why">
+    <li><a href="/gousei#blend">なぜ「切り抜いて貼るだけ」で、境界ぼかしも文脈も要らずに重なり耐性が上がるのか</a><span>Simple Copy-Paste（Ghiasi ほか 2021）：LSJ との併用で Box AP +1.3・Mask AP +0.8、自己学習と足し算で効く</span></li>
+    <li><a href="/nms#eq">なぜ標準 NMS は重なった 2 枚目を消し、推論 1 行の変更で何が救えるのか</a><span>Soft-NMS（Bodla ほか 2017）：IoU に応じた連続減衰で学習なしに COCO +1.1〜+1.3 AP</span></li>
+    <li><a href="/nms#obb">なぜ斜めに重なった 2 枚の長方形は、実際の重なりが小さいのに NMS で消えるのか</a><span>軸平行枠（HBB）の余白が IoU を膨らませる（実重なり OBB 0.309 でも HBB IoU は 0.551）。回転枠 OBB・Mask NMS の必要性</span></li>
+    <li><a href="/shaei#bcnet">なぜ密着した 2 物体は 1 つの巨大マスクに融合し、2 層分離でどう解けるのか</a><span>BCNet（Ke ほか 2021）：上層 GCN で「隠す側」、下層 GCN で「隠される側」を分けて COCO-OCC +2.2 AP</span></li>
+    <li><a href="/shaei#area">なぜ「可視面積しきい値」だけで断片と本物を分ける設計には限界があるのか</a><span>ORCNN（Follmann ほか 2019）・Li &amp; Malik（2016）：可視と全体（amodal）を同時に出せば遮蔽率と本来のサイズを分離できる</span></li>
+    <li><a href="/wariate#ota">なぜ密集すると下の物体が学習されにくくなるのか</a><span>OTA（Ge ほか 2021）：最適輸送で曖昧アンカーを大域解消。CrowdHuman の見逃し率を 49.5% → 46.6% に低減</span></li>
+    <li><a href="/wariate#vfl">なぜ検出器のスコアは「純粋なクラス確率」ではなく、投票重みに使うと歪むのか</a><span>GFL（Li ほか 2020）・VFL（Zhang ほか 2021）：分類と箱 IoU の結合表現（IACS）。オラクル置換で AP が 39.2 → 74.7 に跳ねる</span></li>
+    <li><a href="/tsuiseki#hota">なぜ MOTA でも IDF1 でも「検出器を直すべきか／追跡器を直すべきか」が切り分けられないのか</a><span>HOTA（Luiten ほか 2021）：DetA と AssA の幾何平均＋5 誤差への分解。230 人の評価で MOTA・IDF1 より人の目に一致</span></li>
+    <li><a href="/tsuiseki#ocsort">なぜカルマンフィルタは遮蔽中に破綻し、観測中心の 3 工夫でどう直るのか</a><span>OC-SORT（Cao ほか 2023）：遮蔽誤差が \(T^2\) で爆発する原因を ORU・OCM・OCR で修復。DanceTrack HOTA 47.9 → 54.6、700+ FPS</span></li>
+    <li><a href="/unyou#sam2-limit">SAM 2 はリアルタイム置換と自動アノテーション下書きのどちらに向くのか</a><span>SAM 2（Ravi ほか 2024）：注釈時間を 37.8 秒 → 4.5 秒（8.4 倍）に短縮。一方、類似物体の密集では物体間通信がなく下書き向き</span></li>
+    <li><a href="/unyou#parallax">レンズ歪みまで正確に較正しても、なぜ背の高い物体や卓の端で座標がずれるのか</a><span>Zhang（2000）と平面ホモグラフィの視差：\(\Delta r = \frac{h}{H_{\text{cam}}-h}R\)。高さ 50 mm・端 800 mm なら 35 mm ずれる</span></li>
+  </ol>
+</section>
+
+<section id="pages">
+  <h2><span class="no">03</span>ページの順</h2>
+  <dl class="pages">
+    <dt><span class="n">01</span><a href="/gousei">重なりを合成して学ぶ（Simple Copy-Paste）</a></dt><dd>単体マスクから重なりを自動合成するデータ増強。α 合成、LSJ、ブレンディング不要の検証、自己学習との加法性。</dd>
+    <dt><span class="n">02</span><a href="/nms">重なりを消さない後処理（Soft-NMS と回転枠）</a></dt><dd>標準 NMS の限界、線形・ガウス減衰の 1 行変更、斜め V 字・扇形で HBB の IoU が過大になる幾何学と回転枠 OBB。</dd>
+    <dt><span class="n">03</span><a href="/shaei">2 層とアモーダル（BCNet・ORCNN・Li &amp; Malik）</a></dt><dd>上層（occluder）と下層（occludee）の 2 層 GCN、可視・全体・遮蔽の 3 マスク同時予測、面積ルールの限界と再設計。</dd>
+    <dt><span class="n">04</span><a href="/wariate">密集時の正例と品質スコア（OTA・GFL・VFL）</a></dt><dd>最適輸送と Dynamic k による曖昧アンカー解消、QFL・DFL・VFL による IoU 結合スコア、投票重みとスコア較正の注意点。</dd>
+    <dt><span class="n">05</span><a href="/tsuiseki">追跡と評価（HOTA・OC-SORT）</a></dt><dd>DetA と AssA に分解する HOTA、カルマンフィルタの遮蔽誤差爆発を観測中心で直す ORU・OCM・OCR と高速移動の限界。</dd>
+    <dt><span class="n">06</span><a href="/unyou">注釈と幾何（SAM 2・Zhang 2000）</a></dt><dd>記憶と不在判定を備えた SAM 2 のデータエンジン、平面ホモグラフィ＋レンズ歪み補正の原典と高さによる視差ズレの式。</dd>
+    <dt><span class="n">07</span><a href="/tamesu">重なり NMS と HOTA を動かす（試す）</a></dt><dd>2〜5 枚の扇形・V 字配置で標準 NMS / Soft-NMS / 回転枠 OBB の生存差を見る実験と、HOTA の DetA・AssA 分解器。</dd>
+    <dt><span class="n">08</span><a href="/bunken">読む順と文献</a></dt><dd>12 本の原文へのリンク、読んだ版（手元 PDF か公開文献か）、読むべき節と表の案内。</dd>
+  </dl>
+</section>
+
+<section id="read">
+  <h2><span class="no">04</span>優先度と読む順</h2>
+  <p>10 テーマを「重なり改善への直結度」で 3 段に分けると、次の順で読むと迷いません。詳しくは<a href="/bunken">読む順と文献</a>。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>優先度</th><th>テーマ（論文）</th><th>何に効くか</th><th>ページ</th></tr></thead>
+    <tr class="me"><td>最優先 1〜2</td><td>Simple Copy-Paste / Soft-NMS</td><td>モデル構造を変えずにデータ増強と推論 1 行で重なり耐性を上げる</td><td><a href="/gousei">合成</a>・<a href="/nms">NMS</a></td></tr>
+    <tr class="me"><td>最優先 3〜4</td><td>BCNet / ORCNN（＋ Li &amp; Malik）</td><td>マスク融合と面積しきい値の限界をモデル構造とアモーダル表現で越える</td><td><a href="/shaei">遮蔽</a></td></tr>
+    <tr><td>次点 5〜6</td><td>OTA / GFL・VFL</td><td>1 段検出器（RTMDet 等）内部の正例奪い合いとスコア較正を理解する</td><td><a href="/wariate">割当と点数</a></td></tr>
+    <tr><td>底上げ 7〜8</td><td>HOTA / OC-SORT</td><td>検出と追跡の誤差を切り分けて議論し、遮蔽復帰時の破綻を防ぐ</td><td><a href="/tsuiseki">追跡と評価</a></td></tr>
+    <tr><td>底上げ 9〜10</td><td>SAM 2 / Zhang (2000)</td><td>重なり動画の注釈下書きを効率化し、高さ・卓端の視差ズレを幾何で押さえる</td><td><a href="/unyou">注釈と幾何</a></td></tr>
+  </table></div>
+</section>
+
+<section id="rules">
+  <h2><span class="no">05</span>このノートの決まり</h2>
+  <ul class="kp">
+    <li>数字はすべて原文の表・本文から取り、どの表・節から取ったかを各節の頭に明記しています。</li>
+    <li>原文の核となる主張は英語のまま短く引き、すぐ下に日本語訳を付けています。</li>
+    <li>手元の PDF 原文を直接確認した 8 本（BCNet・ORCNN・Li &amp; Malik・OTA・GFL・HOTA・OC-SORT・SAM 2）と、公開の論文要旨・表情報から確認した 4 本（Simple Copy-Paste・Soft-NMS・VFL・Zhang 2000）を<a href="/bunken">文献ページ</a>で区別して記しています。</li>
+    <li>図は原文のものを写さず、数式とデータから SVG で描き直しました。手計算の数値例（Soft-NMS 減衰・HBB vs OBB IoU・HOTA 検算・視差ズレ）はすべて <code>tools/verify.py</code> で検算しています。</li>
+    <li>このサイトは公開用の精読ノートであり、特定の企業・案件のコードや名称は載せていません。</li>
+  </ul>
+</section>
+</article>

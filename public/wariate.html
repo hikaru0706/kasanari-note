@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>密集時の正例と品質スコア ― OTA（Ge ほか 2021）と GFL / VFL｜重なりを読む</title>
+<meta name="description" content="RTMDet の学習の中核をなす動的ラベル割り当ての原典 OTA（Ge ほか CVPR 2021）と、分類スコアと位置精度（IoU）を 1 本に統一する Generalized Focal Loss（Li ほか NeurIPS 2020）・VarifocalNet（Zhang ほか CVPR 2021）を読む。密集時の正例奪い合いとスコア較正・類似クラス誤読の原理。">
+<link rel="canonical" href="https://kasanari-note.web.app/wariate">
+<meta property="og:title" content="密集時の正例と品質スコア ― OTA（Ge ほか 2021）と GFL / VFL｜重なりを読む">
+<meta property="og:description" content="RTMDet の学習の中核をなす動的ラベル割り当ての原典 OTA（Ge ほか CVPR 2021）と、分類スコアと位置精度（IoU）を 1 本に統一する Generalized Focal Loss（Li ほか NeurIPS 2020）・VarifocalNet（Zhang ほか CVPR 2021）を読む。密集時の正例奪い合いとスコア較正・類似クラス誤読の原理。">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://kasanari-note.web.app/wariate">
+<meta property="og:image" content="https://kasanari-note.web.app/og.png">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=BIZ+UDPMincho:wght@400;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/katex.min.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/contrib/auto-render.min.js" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\(',right:'\\)',display:false}],throwOnError:false,macros:{'\\R':'\\mathbb{R}','\\E':'\\mathbb{E}','\\N':'\\mathcal{N}','\\IoU':'\\operatorname{IoU}'}})"></script>
+<link rel="stylesheet" href="/style.css">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="google-site-verification" content="Vni--_pF_s9ADA-xtSbt_DIjOcew5CdUhflgkWiizew">
+<meta property="og:site_name" content="重なりを読む">
+<meta property="og:locale" content="ja_JP">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "密集時の正例と品質スコア ― OTA（Ge ほか 2021）と GFL / VFL｜重なりを読む", "url": "https://kasanari-note.web.app/wariate", "inLanguage": "ja", "isPartOf": {"@type": "WebSite", "name": "重なりを読む", "url": "https://kasanari-note.web.app/"}, "description": "RTMDet の学習の中核をなす動的ラベル割り当ての原典 OTA（Ge ほか CVPR 2021）と、分類スコアと位置精度（IoU）を 1 本に統一する Generalized Focal Loss（Li ほか NeurIPS 2020）・VarifocalNet（Zhang ほか CVPR 2021）を読む。密集時の正例奪い合いとスコア較正・類似クラス誤読の原理。"}</script>
+</head>
+<body>
+<header class="site"><div class="wrap"><a class="logo" href="/">重なりを読む<span>重なった物体を、分け、追い、測る 10 本の論文</span></a><nav><a href="/">トップ</a><a href="/gousei">合成</a><a href="/nms">NMS</a><a href="/shaei">遮蔽</a><a href="/wariate" aria-current="page">割当と点数</a><a href="/tsuiseki">追跡と評価</a><a href="/unyou">注釈と幾何</a><a href="/tamesu">試す</a><a href="/bunken">文献</a></nav></div></header>
+<main class="wrap">
+<div class="hero">
+  <p class="eyebrow">Ge ほか (CVPR 2021) ・ Li ほか (NeurIPS 2020) ・ Zhang ほか (CVPR 2021)</p>
+  <h1>密集時の正例と品質スコア</h1>
+  <p class="lead">RTMDet のような 1 段検出器が 640×640 の画像から出す 8,400 個の候補点のうち、密集・重なり場面で「どの点をどの物体の正例にするか」を決めるのが <b>OTA（最適輸送割当）</b>、そして各点が出す「クラスの確信度」を位置の良さ（IoU）と一致させるのが <b>GFL と VFL</b> です。重なった下の物体が学習されにくい理由と、スコアを投票重みに使うときの較正の原理を、3 本の論文から読み解きます。</p>
+</div>
+
+<nav class="toc"><strong>このページ</strong><ol>
+  <li><a href="#ambiguous">密集すると「曖昧な点」が奪い合いになる</a></li>
+  <li><a href="#ota">OTA：ラベル割り当てを最適輸送で解く</a></li>
+  <li><a href="#ota-num">OTA の数字と SimOTA・RTMDet への接続</a></li>
+  <li><a href="#gfl">GFL：分類と IoU の食い違いを QFL・DFL で統一する</a></li>
+  <li><a href="#vfl">VFL：非対称な重み付けで高品質候補を押し上げる</a></li>
+  <li><a href="#calib">スコア投票と類似クラス誤読への示唆</a></li>
+</ol></nav>
+
+<article>
+<section id="ambiguous">
+  <h2><span class="no">01</span><span class="q">問</span>複数の物体が重なると、学習の正例割当で何が起きるか</h2>
+  <p class="src">Ge, Liu, Li, Yoshie, Sun, CVPR 2021（arXiv:2103.14259）1 章・図 1</p>
+  <p>1 段検出器の学習では、特徴マップ上の各点（アンカー）に対して「どの正解物体（GT）を学ぶか、それとも背景を学ぶか」を毎回割り当てます（<a href="https://rtmdet-note.web.app/wariate">RTMDet を読む：割り当て</a>も参照）。</p>
+  <p>物体どうしが離れていれば話は簡単ですが、5 枚が扇状に重なるような密集場面では、1 つの特徴点が複数の正解箱の内側に入り、どちらの正例候補にもなり得る<b>曖昧なアンカー（ambiguous anchor）</b>が大量に発生します。ATSS や PAA を含む従来の動的割り当ては、正解物体ごとに<b>独立に</b>正例を選び、衝突したときだけ「面積が小さい方（Min Area）」「IoU が大きい方（Max IoU）」といった手作り規則で片付けていました。</p>
+  <p>すると、少し上に被さって見えやすい物体が周囲の良質な点を奪い、下に隠れて特徴の弱い物体にはほとんど正例が回らない、あるいは境界付近の曖昧な点に無理やり割り当てられて他方の物体を壊す勾配が流れる、という現象が起きます。</p>
+  <blockquote class="orig">"assigning ambiguous anchors to any gt (or background) may introduce harmful gradients w.r.t. other gts. Hence the assignment for ambiguous anchors is non-trivial and requires further information beyond the local view."<span>曖昧なアンカーをどの正解（あるいは背景）に割り当てるかは、他の正解に対する有害な勾配を生み得る。したがって局所的な視点を超えた大域的な情報が必要である。（OTA, 1 章）</span></blockquote>
+</section>
+
+<section id="ota">
+  <h2><span class="no">02</span><span class="q">問</span>OTA はどう大域的に割り当てるのか（最適輸送と Dynamic k）</h2>
+  <p class="src">Ge ほか, CVPR 2021, 3 章・式 (1)–(4)・Algorithm 1</p>
+  <p>OTA（Optimal Transport Assignment）は、ラベル割り当てを最適化理論の古典問題である<b>最適輸送（Optimal Transport）</b>に定式化します。</p>
+  <ul class="kp">
+    <li><b>供給側（サプライヤー）</b>：\(m\) 個の正解物体はそれぞれ \(s_i = k\) 単位の「正例ラベル」を持ち、\(m+1\) 番目の供給者である「背景」が残り \(s_{m+1} = n - \sum_{i=1}^m s_i\) 単位の「負例ラベル」を持つ。</li>
+    <li><b>需要側（デマンダー）</b>：全 FPN 段を合わせた \(n\) 個のアンカー点は、それぞれ \(d_j = 1\) 単位のラベルを必要とする。</li>
+    <li><b>輸送コスト \(c_{ij}\)</b>：正解物体 \(i\) から点 \(j\) へ正例を送るコストは分類損失と回帰損失の和（式 2）、背景から送るコストは背景との分類損失のみ（式 3）。</li>
+  </ul>
+  <div class="eq"><div class="eqrow">$$\min_{\pi \ge 0}\sum_{i=1}^{m+1}\sum_{j=1}^{n} c_{ij}\pi_{ij}$$ $$\text{s.t.}\;\sum_{j=1}^n \pi_{ij} = s_i,\;\sum_{i=1}^{m+1}\pi_{ij} = 1$$</div></div>
+  <div class="eq"><div class="eqrow">$$c^{\text{fg}}_{ij} = L_{\text{cls}}\bigl(P_j^{\text{cls}}, G_i^{\text{cls}}\bigr) + \alpha L_{\text{reg}}\bigl(P_j^{\text{box}}, G_i^{\text{box}}\bigr)$$ $$c^{\text{bg}}_j = L_{\text{cls}}\bigl(P_j^{\text{cls}}, \varnothing\bigr)$$</div></div>
+  <p>この線形計画を、GPU の行列積だけで高速に解ける <b>Sinkhorn-Knopp 反復</b>で解き、各点 \(j\) に最も多くラベルを運んだ供給者を割り当てます。さらに、物体ごとに大きさも遮蔽率も違うため、固定の \(k\) ではなく、各正解に対して予測 IoU の上位 \(q=20\) 個の IoU を足し合わせた値をその物体の供給量 \(s_i\) にする <b>Dynamic \(k\) Estimation</b> と、学習初期を安定させる <b>Center Prior</b>（中心から近い \(r^2\) 点以外に定数ペナルティを足す）を導入しました。</p>
+  <aside class="side"><b>注</b>Sinkhorn-Knopp は学習時だけ走り、総学習時間の増加は 20% 未満、推論時の追加コストはゼロ（3.2 節）。</aside>
+</section>
+
+<section id="ota-num">
+  <h2><span class="no">03</span><span class="q">問</span>OTA の数字と、SimOTA・RTMDet へのつながり</h2>
+  <p class="src">Ge ほか, CVPR 2021, 4 章（Table 1・2・3・6）</p>
+  <div class="tablewrap"><table>
+    <caption>表 A　候補半径 \(r\) を広げたときの曖昧アンカー数 \(N_{\text{amb}}\) と COCO val AP（ResNet-50、1×、原文 Table 2）</caption>
+    <thead><tr><th>手法</th><th class="num">\(r=3\) の \(N_{\text{amb}}\)</th><th class="num">\(r=3\) AP</th><th class="num">\(r=5\) の \(N_{\text{amb}}\)</th><th class="num">\(r=5\) AP</th><th class="num">\(r=7\) の \(N_{\text{amb}}\)</th><th class="num">\(r=7\) AP</th></tr></thead>
+    <tr><td>ATSS</td><td class="num">2.1</td><td class="num">39.4</td><td class="num">15.9</td><td class="num">38.0</td><td class="num">36.3</td><td class="num">37.2</td></tr>
+    <tr><td>PAA</td><td class="num">0.5</td><td class="num">40.3</td><td class="num">0.8</td><td class="num">40.1</td><td class="num">1.2</td><td class="num">39.5</td></tr>
+    <tr class="me"><td>OTA</td><td class="num">0.2</td><td class="num">40.6</td><td class="num">0.2</td><td class="num">40.7</td><td class="num">0.3</td><td class="num">40.4</td></tr>
+  </table></div>
+  <dl class="facts">
+    <dt>COCO 1× 比較</dt><dd>同じ FCOS-ResNet-50 で、FCOS 38.3 → OTA（IoU 枝＋Center Prior＋Dynamic \(k\)）<b>40.7 AP</b>（Table 1）。手作りの曖昧解消（Min Area / Max IoU）を先に噛ませると 40.0 / 40.3 に下がる（Table 3）。</dd>
+    <dt>密集データ（CrowdHuman）</dt><dd>1 枚あたり平均 22.6 人が密集する CrowdHuman val で、見逃し率 MR（低いほど良い）が RetinaNet 58.8%・FCOS 55.0%・ATSS 49.5% に対し、OTA は <b>46.6%</b>（Table 6）。</dd>
+    <dt>SimOTA・RTMDet との関係</dt><dd>同じ著者らの YOLOX は、Sinkhorn-Knopp 反復を「各 GT のコスト上位 \(k\) 個を取り、重複した点は最小コスト側へ渡す」近似（<b>SimOTA</b>）に置き換えて高速化した。RTMDet はさらにコスト行列の分類項をソフトラベル（IoU）に、回帰項を \(-\log\IoU\) に変えている。ここで重要なのは、<b>下の物体は予測 IoU が低いため Dynamic \(k\) の供給量自体が小さくなり、密集時に上位の物体との奪い合いで正例を失いやすい</b>構造が、式 (2) と Dynamic \(k\) の仕組みから直接見えることである。</dd>
+  </dl>
+</section>
+
+<section id="gfl">
+  <h2><span class="no">04</span><span class="q">問</span>GFL：分類スコアと位置精度の食い違いをどう直すか</h2>
+  <p class="src">Li, Wang, Wu, Chen, Hu, Li, Tang, Yang, NeurIPS 2020（arXiv:2006.04388）1 章・3 章・Table 1</p>
+  <p>FCOS や ATSS などの 1 段検出器は、分類スコアとは別に「箱の良さ」を測る枝（center-ness や IoU 枝）を持ち、推論時だけ 2 つを掛け合わせて NMS の順位付けに使っていました。GFL（Generalized Focal Loss）は、この方式に 2 つの欠陥があると指摘します。</p>
+  <ol class="kp">
+    <li><b>学習と推論の不一致</b>：学習は別々に最適化するのに、推論は積で評価する。</li>
+    <li><b>背景に品質の教師がない</b>：品質枝は正例だけで学習するため、背景パッチに対して「分類 0.095・予測 IoU 0.927」のような無茶な高品質スコアが出てしまい（原文 図 2）、掛け算の順位が狂う。</li>
+  </ol>
+  <p>そこで GFL は、独立した品質枝を廃止し、<b>分類ベクトルの正解クラス成分の目標値を「1」ではなく連続値の「予測箱と正解箱の IoU（\(y \in [0, 1]\)）」に置き換える</b>結合表現を提案しました。背景は \(y = 0\) として監督されるため、背景が高品質スコアを吐く余地がなくなります。</p>
+  <p>従来の Focal Loss は離散ラベル \(y \in \{0, 1\}\) にしか使えないため、連続ラベル \(y \in [0, 1]\) へ拡張したのが <b>Quality Focal Loss（QFL）</b>（式 2）です。</p>
+  <div class="eq"><div class="eqrow">$$\mathrm{QFL}(\sigma) = -|y - \sigma|^{\beta}\Bigl((1 - y)\log(1 - \sigma) + y\log\sigma\Bigr)$$</div></div>
+  <p>最小値は \(\sigma^* = y\) で、推定値 \(\sigma\) が目標 IoU \(y\) に近づくほど変調係数 \(|y - \sigma|^\beta\)（最良は \(\beta = 2\)）が 0 に向かい、すでに合っている簡単なサンプルの勾配を抑えます。さらに GFL は、箱の 4 辺の座標を 1 点（ディラックのデルタ分布）ではなく離散確率分布 \(P(y_i)\) の期待値 \(\hat y = \sum_{i=0}^n P(y_i) y_i\) で表し、正解 \(y\) を挟む隣接 2 点 \(y_i, y_{i+1}\) の確率を集中的に上げる <b>Distribution Focal Loss（DFL）</b>（式 6）も導入し、遮蔽やぼけで境界が曖昧な箱の表現力を高めました。</p>
+  <div class="tablewrap"><table>
+    <caption>表 B　品質表現の比較（ResNet-50、COCO minival、原文 Table 1(a)）</caption>
+    <thead><tr><th>品質の扱い</th><th class="num">FCOS AP</th><th class="num">ATSS AP</th><th class="num">ATSS AP50</th><th class="num">ATSS AP75</th></tr></thead>
+    <tr><td>品質枝なし</td><td class="num">37.8</td><td class="num">38.0</td><td class="num">56.5</td><td class="num">40.7</td></tr>
+    <tr><td>center-ness 枝（別枝）</td><td class="num">38.5</td><td class="num">39.2</td><td class="num">57.4</td><td class="num">42.2</td></tr>
+    <tr><td>IoU 枝（別枝）</td><td class="num">38.7</td><td class="num">39.6</td><td class="num">57.6</td><td class="num">43.0</td></tr>
+    <tr class="me"><td>結合表現 ＋ QFL（GFL）</td><td class="num">39.0</td><td class="num">39.9</td><td class="num">58.5</td><td class="num">43.0</td></tr>
+  </table></div>
+  <p>推論時の計算増はゼロ（むしろ別枝が減る）で、さらに DFL を足すと ResNet-101 で COCO test-dev <b>45.0 AP</b>（ATSS 43.6 AP を +1.4 上回る）に到達します。RTMDet の分類損失に採用されているのは、まさにこの QFL です。</p>
+</section>
+
+<section id="vfl">
+  <h2><span class="no">05</span><span class="q">問</span>VFL（VarifocalNet）は QFL と何が違うのか</h2>
+  <p class="src">Zhang, Wang, Dayoub, Sünderhauf, CVPR 2021（arXiv:2008.13367）3 章・Table 1・Table 2</p>
+  <p>VarifocalNet（VFNet）は、まず驚くべきオラクル実験（Table 1）から出発します。ResNet-50 の FCOS+ATSS（<b>39.2 AP</b>）で、NMS に渡すスコアの正解クラス成分だけを「本物の IoU（<code>gt_cls_iou</code>）」に差し替えると、箱を 1 ミリも直していないのに AP が <b>74.7</b> まで跳ね上がります。つまり 1 段検出器のボトルネックは箱の位置そのものより、<b>どの候補を上位に並べるか（IoU-aware Classification Score：IACS の精度）</b>にあります。</p>
+  <p>GFL の QFL は正例と負例を対称に \(|y - \sigma|^\beta\) で減衰させますが、VFNet は<b>正例と負例を非対称に扱う Varifocal Loss（VFL）</b>を提案しました。</p>
+  <div class="eq"><div class="eqrow">$$\mathrm{VFL}(p, q) = \begin{cases} -q\bigl(q\log p + (1-q)\log(1-p)\bigr), & q > 0 \\ -\alpha p^\gamma \log(1-p), & q = 0 \end{cases}$$</div></div>
+  <figure class="fig">
+    <svg viewBox="0 0 720 268" role="img" aria-label="QFL と VFL の損失曲線（目標 IoU 0.8 と負例 0）">
+<line x1="64.0" y1="28" x2="64.0" y2="224" class="ln2" opacity="0.45"/><text x="64.0" y="242" text-anchor="middle" font-size="11" class="mono">0.0</text><line x1="186.0" y1="28" x2="186.0" y2="224" class="ln2" opacity="0.45"/><text x="186.0" y="242" text-anchor="middle" font-size="11" class="mono">0.2</text><line x1="308.0" y1="28" x2="308.0" y2="224" class="ln2" opacity="0.45"/><text x="308.0" y="242" text-anchor="middle" font-size="11" class="mono">0.4</text><line x1="430.0" y1="28" x2="430.0" y2="224" class="ln2" opacity="0.45"/><text x="430.0" y="242" text-anchor="middle" font-size="11" class="mono">0.6</text><line x1="552.0" y1="28" x2="552.0" y2="224" class="ln2" opacity="0.45"/><text x="552.0" y="242" text-anchor="middle" font-size="11" class="mono">0.8</text><line x1="674.0" y1="28" x2="674.0" y2="224" class="ln2" opacity="0.45"/><text x="674.0" y="242" text-anchor="middle" font-size="11" class="mono">1.0</text><line x1="64" y1="224.0" x2="674" y2="224.0" class="ln2" opacity="0.45"/><text x="56" y="228.0" text-anchor="end" font-size="11" class="mono">0.0</text><line x1="64" y1="158.7" x2="674" y2="158.7" class="ln2" opacity="0.45"/><text x="56" y="162.7" text-anchor="end" font-size="11" class="mono">1.0</text><line x1="64" y1="93.3" x2="674" y2="93.3" class="ln2" opacity="0.45"/><text x="56" y="97.3" text-anchor="end" font-size="11" class="mono">2.0</text><line x1="64" y1="28.0" x2="674" y2="28.0" class="ln2" opacity="0.45"/><text x="56" y="32.0" text-anchor="end" font-size="11" class="mono">3.0</text>
+<rect x="64" y="28" width="610" height="196" class="ln"/>
+<line x1="552.0" y1="28" x2="552.0" y2="224" stroke="var(--muted)" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="552.0" y="42" text-anchor="middle" font-size="10.5" class="mono">最適点 p = q = 0.8</text>
+
+<path d="M 74.2,52.6 L 79.2,69.5 L 84.3,81.4 L 89.4,90.7 L 94.5,98.2 L 99.6,104.6 L 104.7,110.0 L 109.8,114.9 L 114.8,119.2 L 119.9,123.1 L 125.0,126.6 L 130.1,129.9 L 135.2,132.9 L 140.2,135.7 L 145.3,138.3 L 150.4,140.7 L 155.5,143.0 L 160.6,145.1 L 165.7,147.2 L 170.8,149.1 L 175.8,150.9 L 180.9,152.7 L 186.0,154.4 L 191.1,156.0 L 196.2,157.5 L 201.2,159.0 L 206.3,160.4 L 211.4,161.7 L 216.5,163.0 L 221.6,164.3 L 226.7,165.5 L 231.8,166.7 L 236.8,167.8 L 241.9,168.9 L 247.0,169.9 L 252.1,170.9 L 257.2,171.9 L 262.2,172.9 L 267.3,173.8 L 272.4,174.7 L 277.5,175.6 L 282.6,176.4 L 287.7,177.3 L 292.8,178.1 L 297.8,178.9 L 302.9,179.6 L 308.0,180.3 L 313.1,181.1 L 318.2,181.8 L 323.2,182.4 L 328.3,183.1 L 333.4,183.7 L 338.5,184.4 L 343.6,185.0 L 348.7,185.6 L 353.8,186.1 L 358.8,186.7 L 363.9,187.2 L 369.0,187.8 L 374.1,188.3 L 379.2,188.8 L 384.2,189.3 L 389.3,189.7 L 394.4,190.2 L 399.5,190.7 L 404.6,191.1 L 409.7,191.5 L 414.8,191.9 L 419.8,192.3 L 424.9,192.7 L 430.0,193.1 L 435.1,193.4 L 440.2,193.8 L 445.2,194.1 L 450.3,194.4 L 455.4,194.7 L 460.5,195.0 L 465.6,195.3 L 470.7,195.6 L 475.8,195.8 L 480.8,196.1 L 485.9,196.3 L 491.0,196.5 L 496.1,196.7 L 501.2,196.9 L 506.2,197.1 L 511.3,197.2 L 516.4,197.4 L 521.5,197.5 L 526.6,197.6 L 531.7,197.7 L 536.8,197.7 L 541.8,197.8 L 546.9,197.8 L 552.0,197.8 L 557.1,197.8 L 562.2,197.8 L 567.2,197.7 L 572.3,197.6 L 577.4,197.5 L 582.5,197.4 L 587.6,197.2 L 592.7,197.0 L 597.8,196.7 L 602.8,196.4 L 607.9,196.0 L 613.0,195.5 L 618.1,195.0 L 623.2,194.4 L 628.2,193.7 L 633.3,192.8 L 638.4,191.8 L 643.5,190.5 L 648.6,189.0 L 653.7,187.0 L 658.8,184.4 L 663.8,180.5" fill="none" stroke="var(--shu)" stroke-width="2.5"/>
+<path d="M 74.2,92.6 L 79.2,108.0 L 84.3,119.3 L 89.4,128.2 L 94.5,135.5 L 99.6,141.9 L 104.7,147.4 L 109.8,152.3 L 114.8,156.7 L 119.9,160.7 L 125.0,164.4 L 130.1,167.7 L 135.2,170.8 L 140.2,173.7 L 145.3,176.4 L 150.4,178.9 L 155.5,181.2 L 160.6,183.4 L 165.7,185.5 L 170.8,187.4 L 175.8,189.3 L 180.9,191.0 L 186.0,192.7 L 191.1,194.2 L 196.2,195.7 L 201.2,197.1 L 206.3,198.5 L 211.4,199.7 L 216.5,200.9 L 221.6,202.1 L 226.7,203.2 L 231.8,204.2 L 236.8,205.2 L 241.9,206.2 L 247.0,207.1 L 252.1,208.0 L 257.2,208.8 L 262.2,209.6 L 267.3,210.3 L 272.4,211.1 L 277.5,211.7 L 282.6,212.4 L 287.7,213.0 L 292.8,213.6 L 297.8,214.2 L 302.9,214.7 L 308.0,215.3 L 313.1,215.8 L 318.2,216.2 L 323.2,216.7 L 328.3,217.1 L 333.4,217.5 L 338.5,217.9 L 343.6,218.3 L 348.7,218.7 L 353.8,219.0 L 358.8,219.3 L 363.9,219.6 L 369.0,219.9 L 374.1,220.2 L 379.2,220.5 L 384.2,220.7 L 389.3,221.0 L 394.4,221.2 L 399.5,221.4 L 404.6,221.6 L 409.7,221.8 L 414.8,222.0 L 419.8,222.1 L 424.9,222.3 L 430.0,222.5 L 435.1,222.6 L 440.2,222.7 L 445.2,222.9 L 450.3,223.0 L 455.4,223.1 L 460.5,223.2 L 465.6,223.3 L 470.7,223.4 L 475.8,223.4 L 480.8,223.5 L 485.9,223.6 L 491.0,223.7 L 496.1,223.7 L 501.2,223.8 L 506.2,223.8 L 511.3,223.9 L 516.4,223.9 L 521.5,223.9 L 526.6,223.9 L 531.7,224.0 L 536.8,224.0 L 541.8,224.0 L 546.9,224.0 L 552.0,224.0 L 557.1,224.0 L 562.2,224.0 L 567.2,224.0 L 572.3,224.0 L 577.4,223.9 L 582.5,223.9 L 587.6,223.9 L 592.7,223.8 L 597.8,223.8 L 602.8,223.8 L 607.9,223.7 L 613.0,223.6 L 618.1,223.6 L 623.2,223.5 L 628.2,223.4 L 633.3,223.3 L 638.4,223.2 L 643.5,223.1 L 648.6,222.9 L 653.7,222.7 L 658.8,222.5 L 663.8,222.2" fill="none" stroke="var(--ai)" stroke-width="2.3"/>
+<path d="M 74.2,224.0 L 79.2,224.0 L 84.3,224.0 L 89.4,224.0 L 94.5,224.0 L 99.6,224.0 L 104.7,224.0 L 109.8,224.0 L 114.8,224.0 L 119.9,224.0 L 125.0,223.9 L 130.1,223.9 L 135.2,223.9 L 140.2,223.9 L 145.3,223.9 L 150.4,223.8 L 155.5,223.8 L 160.6,223.8 L 165.7,223.8 L 170.8,223.7 L 175.8,223.7 L 180.9,223.6 L 186.0,223.6 L 191.1,223.5 L 196.2,223.4 L 201.2,223.4 L 206.3,223.3 L 211.4,223.2 L 216.5,223.1 L 221.6,223.0 L 226.7,222.9 L 231.8,222.8 L 236.8,222.7 L 241.9,222.6 L 247.0,222.4 L 252.1,222.3 L 257.2,222.1 L 262.2,222.0 L 267.3,221.8 L 272.4,221.6 L 277.5,221.4 L 282.6,221.2 L 287.7,221.0 L 292.8,220.8 L 297.8,220.5 L 302.9,220.3 L 308.0,220.0 L 313.1,219.7 L 318.2,219.4 L 323.2,219.1 L 328.3,218.8 L 333.4,218.4 L 338.5,218.1 L 343.6,217.7 L 348.7,217.3 L 353.8,216.9 L 358.8,216.4 L 363.9,216.0 L 369.0,215.5 L 374.1,215.0 L 379.2,214.5 L 384.2,213.9 L 389.3,213.4 L 394.4,212.8 L 399.5,212.2 L 404.6,211.5 L 409.7,210.8 L 414.8,210.1 L 419.8,209.4 L 424.9,208.6 L 430.0,207.8 L 435.1,207.0 L 440.2,206.1 L 445.2,205.2 L 450.3,204.3 L 455.4,203.3 L 460.5,202.3 L 465.6,201.2 L 470.7,200.1 L 475.8,198.9 L 480.8,197.7 L 485.9,196.4 L 491.0,195.1 L 496.1,193.7 L 501.2,192.3 L 506.2,190.7 L 511.3,189.2 L 516.4,187.5 L 521.5,185.8 L 526.6,184.0 L 531.7,182.1 L 536.8,180.1 L 541.8,178.0 L 546.9,175.8 L 552.0,173.5 L 557.1,171.1 L 562.2,168.6 L 567.2,165.9 L 572.3,163.0 L 577.4,160.0 L 582.5,156.8 L 587.6,153.5 L 592.7,149.8 L 597.8,146.0 L 602.8,141.9 L 607.9,137.4 L 613.0,132.6 L 618.1,127.4 L 623.2,121.7 L 628.2,115.4 L 633.3,108.4 L 638.4,100.5 L 643.5,91.5 L 648.6,81.0 L 653.7,68.3 L 658.8,52.2 L 663.8,30.0" fill="none" stroke="var(--ink)" stroke-width="1.8" stroke-dasharray="5 4"/>
+
+<text x="369.0" y="262" text-anchor="middle" font-size="12">予測スコア p（シグモイド出力）</text>
+<text x="18" y="126.0" text-anchor="middle" font-size="12" transform="rotate(-90 18 126.0)">損失値</text>
+
+<line x1="76" y1="15" x2="104" y2="15" stroke="var(--shu)" stroke-width="2.5"/>
+<text x="110" y="19" font-size="11">VFL 正例 (q=0.8)：減衰なし・q 倍</text>
+<line x1="312" y1="15" x2="340" y2="15" stroke="var(--ai)" stroke-width="2.3"/>
+<text x="346" y="19" font-size="11">QFL 正例 (y=0.8, β=2)</text>
+<line x1="496" y1="15" x2="524" y2="15" stroke="var(--ink)" stroke-width="1.8" stroke-dasharray="5 4"/>
+<text x="530" y="19" font-size="11">VFL 負例 (q=0, α=0.75)</text>
+</svg>
+    <figcaption><b>図 1</b>目標 IoU \(q = 0.8\)（正例）と \(q = 0\)（負例）に対する QFL（\(\beta=2\)）と VFL（\(\alpha=0.75, \gamma=2\)）の損失曲線。QFL は \(p \to q\) で正例の重みも急激に 0 に落とすが、VFL は負例だけを \(p^\gamma\) で強く抑え、正例には減衰因子を掛けず IoU 値 \(q\) そのもので重み付けするため、高品質な正例からの学習信号が薄まりにくい。</figcaption>
+  </figure>
+  <p>正例は画像全体で極端に希少なため、VFL は正例に減衰因子を掛けず、代わりに目標 IoU \(q\) をそのまま重みとして掛けます。これにより「IoU の高い優良な正例」ほど損失への寄与が大きくなり、推論時に本当に質の高い候補を上位へ押し上げる力が強まります。ResNet-50（COCO val）では、ベースライン FCOS+ATSS の <b>39.2 AP</b> から、VFL だけで <b>40.1 AP</b>（+0.9）、星形 9 点特徴（Star Dconv）と箱の細密化を加えて <b>41.6 AP</b> に到達しています（\(\alpha=0.75, \gamma=2.0\)）。</p>
+</section>
+
+<section id="calib">
+  <h2><span class="no">06</span>スコアを投票重みに使うときの較正と、類似クラス誤読への示唆</h2>
+  <p class="src">QFL / VFL の出力の意味と、下流トラッカーでの使い方</p>
+  <ul class="kp">
+    <li><b>検出器の score は「純粋なクラス確率」ではない</b>：QFL / VFL で学習された出力 \(p\) の目標値は「正解クラスに属し、かつ箱の IoU がどれだけ高いか」の積に近い量（IACS）である。したがって、<b>重なりで箱の IoU が落ちた物体は、クラスの見た目が鮮明でもスコアが低く出る</b>。</li>
+    <li><b>時系列の重み付き投票で起きる歪み</b>：下流のイベント集約やトラッカーが検出器の <code>score</code> をそのままクラス投票の重みに使うと、「照明の反射で類似クラス（似た色・似た模様のスート等）に一瞬だけ高い箱 IoU と過信スコアが出たフレーム」が、部分遮蔽されながらも正しく読めている多数フレームに勝ってしまうことがある。</li>
+    <li><b>対策の切り分け</b>：(1) 検証セットでスコアの信頼性曲線（ECE）を測り温度スケーリング等で較正する、(2) 類似クラス間の混同には QFL/VFL の損失だけでなく、色・照明変動を含めたデータ増強やクラス識別専用の細分類ヘッドを分離する、(3) 投票重みには単発の最大スコアではなく対数オッズや上限クリップ・面積/遮蔽率の補正を入れる、という設計判断ができる。</li>
+  </ul>
+</section>
+</article>
+
+<nav class="pager"><a href="/shaei"><small>← 前へ</small>2 層とアモーダル</a><a class="next" href="/tsuiseki"><small>次へ →</small>HOTA と OC-SORT</a></nav>
+</main>
+<footer><div class="wrap">重なりを読む ・ 物体が重なり・隠れ合う場面での検出・分割・追跡・較正を扱う 10 テーマ（12 論文）を、原文の式と表から日本語でまとめた精読ノートです。数字は原文の表・本文から取り、出典を各節の頭に書いています。図は原文のものを写さず、式と数字から描き直しました。<br>関連：<a href="https://rtmdet-note.web.app/">RTMDet を読む</a>・<a href="https://detr-note.web.app/">DETR を読む</a>・<a href="https://kurabekata-note.web.app/">比べ方を読む</a>・<a href="https://kalman-note.web.app/">カルマンフィルタ・ノート</a></div></footer>
+<nav class="sister-sites" aria-label="姉妹サイト" style="clear:both;max-width:60rem;margin:2.5rem auto 1rem;padding:0 16px;font-size:13px;line-height:2;text-align:center;opacity:.75"><span style="margin-right:.4em">姉妹サイト：</span><a href="https://manabi-no-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">学びのノート（AI・暗号・哲学・英語・数学）</a> <a href="https://tegaki-oss.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">手で書く OSS（AI に書かせない約束のあるオープンソースと最初の課題）</a> <a href="https://ai-mure.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">AIを群れで回す（Claude Code の力を引き出す設計図）</a> <a href="https://zaiya-ronbun.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">在野で論文を書く（大学に行かずに書きやすい分野と投稿先）</a> <a href="https://hakase-cs.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">社会人博士 CS 分野くらべ（34 分野の研究の難しさ）</a> <a href="https://kalman-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">カルマンフィルタ・ノート（数式で導く状態推定）</a> <a href="https://rtmdet-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">RTMDet を読む（実時間の検出と動的畳み込みを式と実測で）</a> <a href="https://detr-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">DETR を読む（集合として当てる検出と RT-DETR を式と実測で）</a> <a href="https://smolvla-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">SmolVLA を読む（小さなロボットの基盤モデルを式と実測で）</a> <a href="https://kurabekata-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">比べ方を読む（その差は学習の揺れより大きいか、論文で確かめる）</a> <a href="https://gpu-kaibou.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">GPU 解剖ノート（Triton のカーネルで RTX 5070 の中を読む）</a> <a href="https://ie-gpu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">GPU を家のサーバーにする（アプリのアイデアと家でやる理由）</a> <a href="https://api-zukan.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">API ずかん（無料で使える Web API）</a> <a href="https://fukuoka-tsudoi.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">福岡のつどい（勉強会・読書会・集まり）</a> <a href="https://seiho-kenzen.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">生保の健全性くらべ（ソルベンシー・マージン比率・基礎利益）</a> <a href="https://bunka-shihon.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">都道府県の文化資本くらべ（学歴・施設・ふるまいの統計）</a> <a href="https://shichoson-ranking.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">市区町村ランキング（所得・平均年齢・人口）</a> <a href="https://bijutsukan-tanoshimu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">美術館を徹底的に楽しむ（見方の技・研究・全国の美術館）</a></nav><script async src="https://unei-dash.web.app/pv.js" data-site="kasanari-note"></script>
+</body>
+</html>

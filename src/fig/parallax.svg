@@ -1,0 +1,40 @@
+<svg viewBox="0 0 720 250" role="img" aria-label="高さのある物体を平面ホモグラフィで射影したときの視差ズレ">
+<defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--ink)"/></marker>
+  <marker id="ahs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--shu)"/></marker>
+</defs>
+<!-- カメラ光学中心 -->
+<circle cx="96" cy="34" r="6" style="fill:var(--ink)"/>
+<text x="112" y="38" font-size="12" font-weight="700">カメラ光学中心（高さ H_cam）</text>
+<line x1="96" y1="40" x2="96" y2="206" class="ln2"/>
+<text x="86" y="128" text-anchor="end" font-size="11.5" class="mono">H_cam</text>
+
+<!-- 卓面 Z = 0 -->
+<line x1="40" y1="206" x2="684" y2="206" stroke="var(--ink)" stroke-width="2"/>
+<text x="52" y="224" font-size="11.5">光軸の足（R = 0）</text>
+<text x="680" y="224" text-anchor="end" font-size="11.5" style="fill:var(--muted)">卓面 Z = 0（ホモグラフィの仮定平面）</text>
+
+<!-- 高さ h の物体 -->
+<rect x="406" y="140" width="44" height="66" fill="var(--ai-soft)" stroke="var(--ai)" stroke-width="1.8"/>
+<text x="428" y="176" text-anchor="middle" font-size="11" style="fill:var(--ai)" font-weight="700">高さ h</text>
+
+<!-- 光線：光学中心 (96,34) から天面中心 (428,140) を通り Z=0 (y=206) へ -->
+<!-- t = (206-34)/(140-34) = 172/106 = 1.6226 => x' = 96 + 332*1.6226 = 634.7 -->
+<line x1="96" y1="34" x2="635" y2="206" stroke="var(--shu)" stroke-width="2"/>
+<circle cx="428" cy="140" r="4" style="fill:var(--ai)"/>
+<circle cx="635" cy="206" r="4.5" style="fill:var(--shu)"/>
+<text x="438" y="132" font-size="11" style="fill:var(--ai)">天面の本当の位置 (R, h)</text>
+<text x="635" y="194" text-anchor="middle" font-size="11" class="shu" font-weight="700">射影位置 R&apos;</text>
+
+<!-- 距離 R と ズレ Δr -->
+<path class="ar" d="M96,238 L428,238"/>
+<text x="262" y="234" text-anchor="middle" font-size="11.5" class="mono">水平距離 R</text>
+<path class="ars" d="M430,238 L633,238"/>
+<text x="532" y="234" text-anchor="middle" font-size="11.5" class="mono" style="fill:var(--shu)">視差ズレ Δr = h·R / (H_cam − h)</text>
+
+<!-- 具体例ボックス -->
+<rect class="bxs" x="456" y="24" width="246" height="68"/>
+<text x="468" y="44" font-size="11.5" font-weight="700" class="shu">例：H_cam = 1200 mm, R = 800 mm</text>
+<text x="468" y="63" font-size="11" class="mono">h =   1 mm → Δr =  0.7 mm</text>
+<text x="468" y="80" font-size="11" class="mono" style="fill:var(--shu)">h =  50 mm → Δr = 34.8 mm</text>
+</svg>

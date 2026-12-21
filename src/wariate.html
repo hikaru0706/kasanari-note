@@ -1,0 +1,105 @@
+<!--title: 密集時の正例と品質スコア ― OTA（Ge ほか 2021）と GFL / VFL-->
+<!--desc: RTMDet の学習の中核をなす動的ラベル割り当ての原典 OTA（Ge ほか CVPR 2021）と、分類スコアと位置精度（IoU）を 1 本に統一する Generalized Focal Loss（Li ほか NeurIPS 2020）・VarifocalNet（Zhang ほか CVPR 2021）を読む。密集時の正例奪い合いとスコア較正・類似クラス誤読の原理。-->
+<div class="hero">
+  <p class="eyebrow">Ge ほか (CVPR 2021) ・ Li ほか (NeurIPS 2020) ・ Zhang ほか (CVPR 2021)</p>
+  <h1>密集時の正例と品質スコア</h1>
+  <p class="lead">RTMDet のような 1 段検出器が 640×640 の画像から出す 8,400 個の候補点のうち、密集・重なり場面で「どの点をどの物体の正例にするか」を決めるのが <b>OTA（最適輸送割当）</b>、そして各点が出す「クラスの確信度」を位置の良さ（IoU）と一致させるのが <b>GFL と VFL</b> です。重なった下の物体が学習されにくい理由と、スコアを投票重みに使うときの較正の原理を、3 本の論文から読み解きます。</p>
+</div>
+
+<nav class="toc"><strong>このページ</strong><ol>
+  <li><a href="#ambiguous">密集すると「曖昧な点」が奪い合いになる</a></li>
+  <li><a href="#ota">OTA：ラベル割り当てを最適輸送で解く</a></li>
+  <li><a href="#ota-num">OTA の数字と SimOTA・RTMDet への接続</a></li>
+  <li><a href="#gfl">GFL：分類と IoU の食い違いを QFL・DFL で統一する</a></li>
+  <li><a href="#vfl">VFL：非対称な重み付けで高品質候補を押し上げる</a></li>
+  <li><a href="#calib">スコア投票と類似クラス誤読への示唆</a></li>
+</ol></nav>
+
+<article>
+<section id="ambiguous">
+  <h2><span class="no">01</span><span class="q">問</span>複数の物体が重なると、学習の正例割当で何が起きるか</h2>
+  <p class="src">Ge, Liu, Li, Yoshie, Sun, CVPR 2021（arXiv:2103.14259）1 章・図 1</p>
+  <p>1 段検出器の学習では、特徴マップ上の各点（アンカー）に対して「どの正解物体（GT）を学ぶか、それとも背景を学ぶか」を毎回割り当てます（<a href="https://rtmdet-note.web.app/wariate">RTMDet を読む：割り当て</a>も参照）。</p>
+  <p>物体どうしが離れていれば話は簡単ですが、5 枚が扇状に重なるような密集場面では、1 つの特徴点が複数の正解箱の内側に入り、どちらの正例候補にもなり得る<b>曖昧なアンカー（ambiguous anchor）</b>が大量に発生します。ATSS や PAA を含む従来の動的割り当ては、正解物体ごとに<b>独立に</b>正例を選び、衝突したときだけ「面積が小さい方（Min Area）」「IoU が大きい方（Max IoU）」といった手作り規則で片付けていました。</p>
+  <p>すると、少し上に被さって見えやすい物体が周囲の良質な点を奪い、下に隠れて特徴の弱い物体にはほとんど正例が回らない、あるいは境界付近の曖昧な点に無理やり割り当てられて他方の物体を壊す勾配が流れる、という現象が起きます。</p>
+  <blockquote class="orig">"assigning ambiguous anchors to any gt (or background) may introduce harmful gradients w.r.t. other gts. Hence the assignment for ambiguous anchors is non-trivial and requires further information beyond the local view."<span>曖昧なアンカーをどの正解（あるいは背景）に割り当てるかは、他の正解に対する有害な勾配を生み得る。したがって局所的な視点を超えた大域的な情報が必要である。（OTA, 1 章）</span></blockquote>
+</section>
+
+<section id="ota">
+  <h2><span class="no">02</span><span class="q">問</span>OTA はどう大域的に割り当てるのか（最適輸送と Dynamic k）</h2>
+  <p class="src">Ge ほか, CVPR 2021, 3 章・式 (1)–(4)・Algorithm 1</p>
+  <p>OTA（Optimal Transport Assignment）は、ラベル割り当てを最適化理論の古典問題である<b>最適輸送（Optimal Transport）</b>に定式化します。</p>
+  <ul class="kp">
+    <li><b>供給側（サプライヤー）</b>：\(m\) 個の正解物体はそれぞれ \(s_i = k\) 単位の「正例ラベル」を持ち、\(m+1\) 番目の供給者である「背景」が残り \(s_{m+1} = n - \sum_{i=1}^m s_i\) 単位の「負例ラベル」を持つ。</li>
+    <li><b>需要側（デマンダー）</b>：全 FPN 段を合わせた \(n\) 個のアンカー点は、それぞれ \(d_j = 1\) 単位のラベルを必要とする。</li>
+    <li><b>輸送コスト \(c_{ij}\)</b>：正解物体 \(i\) から点 \(j\) へ正例を送るコストは分類損失と回帰損失の和（式 2）、背景から送るコストは背景との分類損失のみ（式 3）。</li>
+  </ul>
+  <div class="eq">$$\min_{\pi \ge 0}\sum_{i=1}^{m+1}\sum_{j=1}^{n} c_{ij}\pi_{ij} \qquad \text{s.t.}\;\sum_{j=1}^n \pi_{ij} = s_i,\;\sum_{i=1}^{m+1}\pi_{ij} = 1$$</div>
+  <div class="eq">$$c^{\text{fg}}_{ij} = L_{\text{cls}}\bigl(P_j^{\text{cls}}, G_i^{\text{cls}}\bigr) + \alpha L_{\text{reg}}\bigl(P_j^{\text{box}}, G_i^{\text{box}}\bigr) \qquad c^{\text{bg}}_j = L_{\text{cls}}\bigl(P_j^{\text{cls}}, \varnothing\bigr)$$</div>
+  <p>この線形計画を、GPU の行列積だけで高速に解ける <b>Sinkhorn-Knopp 反復</b>で解き、各点 \(j\) に最も多くラベルを運んだ供給者を割り当てます。さらに、物体ごとに大きさも遮蔽率も違うため、固定の \(k\) ではなく、各正解に対して予測 IoU の上位 \(q=20\) 個の IoU を足し合わせた値をその物体の供給量 \(s_i\) にする <b>Dynamic \(k\) Estimation</b> と、学習初期を安定させる <b>Center Prior</b>（中心から近い \(r^2\) 点以外に定数ペナルティを足す）を導入しました。</p>
+  <aside class="side"><b>注</b>Sinkhorn-Knopp は学習時だけ走り、総学習時間の増加は 20% 未満、推論時の追加コストはゼロ（3.2 節）。</aside>
+</section>
+
+<section id="ota-num">
+  <h2><span class="no">03</span><span class="q">問</span>OTA の数字と、SimOTA・RTMDet へのつながり</h2>
+  <p class="src">Ge ほか, CVPR 2021, 4 章（Table 1・2・3・6）</p>
+  <div class="tablewrap"><table>
+    <caption>表 A　候補半径 \(r\) を広げたときの曖昧アンカー数 \(N_{\text{amb}}\) と COCO val AP（ResNet-50、1×、原文 Table 2）</caption>
+    <thead><tr><th>手法</th><th class="num">\(r=3\) の \(N_{\text{amb}}\)</th><th class="num">\(r=3\) AP</th><th class="num">\(r=5\) の \(N_{\text{amb}}\)</th><th class="num">\(r=5\) AP</th><th class="num">\(r=7\) の \(N_{\text{amb}}\)</th><th class="num">\(r=7\) AP</th></tr></thead>
+    <tr><td>ATSS</td><td class="num">2.1</td><td class="num">39.4</td><td class="num">15.9</td><td class="num">38.0</td><td class="num">36.3</td><td class="num">37.2</td></tr>
+    <tr><td>PAA</td><td class="num">0.5</td><td class="num">40.3</td><td class="num">0.8</td><td class="num">40.1</td><td class="num">1.2</td><td class="num">39.5</td></tr>
+    <tr class="me"><td>OTA</td><td class="num">0.2</td><td class="num">40.6</td><td class="num">0.2</td><td class="num">40.7</td><td class="num">0.3</td><td class="num">40.4</td></tr>
+  </table></div>
+  <dl class="facts">
+    <dt>COCO 1× 比較</dt><dd>同じ FCOS-ResNet-50 で、FCOS 38.3 → OTA（IoU 枝＋Center Prior＋Dynamic \(k\)）<b>40.7 AP</b>（Table 1）。手作りの曖昧解消（Min Area / Max IoU）を先に噛ませると 40.0 / 40.3 に下がる（Table 3）。</dd>
+    <dt>密集データ（CrowdHuman）</dt><dd>1 枚あたり平均 22.6 人が密集する CrowdHuman val で、見逃し率 MR（低いほど良い）が RetinaNet 58.8%・FCOS 55.0%・ATSS 49.5% に対し、OTA は <b>46.6%</b>（Table 6）。</dd>
+    <dt>SimOTA・RTMDet との関係</dt><dd>同じ著者らの YOLOX は、Sinkhorn-Knopp 反復を「各 GT のコスト上位 \(k\) 個を取り、重複した点は最小コスト側へ渡す」近似（<b>SimOTA</b>）に置き換えて高速化した。RTMDet はさらにコスト行列の分類項をソフトラベル（IoU）に、回帰項を \(-\log\IoU\) に変えている。ここで重要なのは、<b>下の物体は予測 IoU が低いため Dynamic \(k\) の供給量自体が小さくなり、密集時に上位の物体との奪い合いで正例を失いやすい</b>構造が、式 (2) と Dynamic \(k\) の仕組みから直接見えることである。</dd>
+  </dl>
+</section>
+
+<section id="gfl">
+  <h2><span class="no">04</span><span class="q">問</span>GFL：分類スコアと位置精度の食い違いをどう直すか</h2>
+  <p class="src">Li, Wang, Wu, Chen, Hu, Li, Tang, Yang, NeurIPS 2020（arXiv:2006.04388）1 章・3 章・Table 1</p>
+  <p>FCOS や ATSS などの 1 段検出器は、分類スコアとは別に「箱の良さ」を測る枝（center-ness や IoU 枝）を持ち、推論時だけ 2 つを掛け合わせて NMS の順位付けに使っていました。GFL（Generalized Focal Loss）は、この方式に 2 つの欠陥があると指摘します。</p>
+  <ol class="kp">
+    <li><b>学習と推論の不一致</b>：学習は別々に最適化するのに、推論は積で評価する。</li>
+    <li><b>背景に品質の教師がない</b>：品質枝は正例だけで学習するため、背景パッチに対して「分類 0.095・予測 IoU 0.927」のような無茶な高品質スコアが出てしまい（原文 図 2）、掛け算の順位が狂う。</li>
+  </ol>
+  <p>そこで GFL は、独立した品質枝を廃止し、<b>分類ベクトルの正解クラス成分の目標値を「1」ではなく連続値の「予測箱と正解箱の IoU（\(y \in [0, 1]\)）」に置き換える</b>結合表現を提案しました。背景は \(y = 0\) として監督されるため、背景が高品質スコアを吐く余地がなくなります。</p>
+  <p>従来の Focal Loss は離散ラベル \(y \in \{0, 1\}\) にしか使えないため、連続ラベル \(y \in [0, 1]\) へ拡張したのが <b>Quality Focal Loss（QFL）</b>（式 2）です。</p>
+  <div class="eq">$$\mathrm{QFL}(\sigma) = -|y - \sigma|^{\beta}\Bigl((1 - y)\log(1 - \sigma) + y\log\sigma\Bigr)$$</div>
+  <p>最小値は \(\sigma^* = y\) で、推定値 \(\sigma\) が目標 IoU \(y\) に近づくほど変調係数 \(|y - \sigma|^\beta\)（最良は \(\beta = 2\)）が 0 に向かい、すでに合っている簡単なサンプルの勾配を抑えます。さらに GFL は、箱の 4 辺の座標を 1 点（ディラックのデルタ分布）ではなく離散確率分布 \(P(y_i)\) の期待値 \(\hat y = \sum_{i=0}^n P(y_i) y_i\) で表し、正解 \(y\) を挟む隣接 2 点 \(y_i, y_{i+1}\) の確率を集中的に上げる <b>Distribution Focal Loss（DFL）</b>（式 6）も導入し、遮蔽やぼけで境界が曖昧な箱の表現力を高めました。</p>
+  <div class="tablewrap"><table>
+    <caption>表 B　品質表現の比較（ResNet-50、COCO minival、原文 Table 1(a)）</caption>
+    <thead><tr><th>品質の扱い</th><th class="num">FCOS AP</th><th class="num">ATSS AP</th><th class="num">ATSS AP50</th><th class="num">ATSS AP75</th></tr></thead>
+    <tr><td>品質枝なし</td><td class="num">37.8</td><td class="num">38.0</td><td class="num">56.5</td><td class="num">40.7</td></tr>
+    <tr><td>center-ness 枝（別枝）</td><td class="num">38.5</td><td class="num">39.2</td><td class="num">57.4</td><td class="num">42.2</td></tr>
+    <tr><td>IoU 枝（別枝）</td><td class="num">38.7</td><td class="num">39.6</td><td class="num">57.6</td><td class="num">43.0</td></tr>
+    <tr class="me"><td>結合表現 ＋ QFL（GFL）</td><td class="num">39.0</td><td class="num">39.9</td><td class="num">58.5</td><td class="num">43.0</td></tr>
+  </table></div>
+  <p>推論時の計算増はゼロ（むしろ別枝が減る）で、さらに DFL を足すと ResNet-101 で COCO test-dev <b>45.0 AP</b>（ATSS 43.6 AP を +1.4 上回る）に到達します。RTMDet の分類損失に採用されているのは、まさにこの QFL です。</p>
+</section>
+
+<section id="vfl">
+  <h2><span class="no">05</span><span class="q">問</span>VFL（VarifocalNet）は QFL と何が違うのか</h2>
+  <p class="src">Zhang, Wang, Dayoub, Sünderhauf, CVPR 2021（arXiv:2008.13367）3 章・Table 1・Table 2</p>
+  <p>VarifocalNet（VFNet）は、まず驚くべきオラクル実験（Table 1）から出発します。ResNet-50 の FCOS+ATSS（<b>39.2 AP</b>）で、NMS に渡すスコアの正解クラス成分だけを「本物の IoU（<code>gt_cls_iou</code>）」に差し替えると、箱を 1 ミリも直していないのに AP が <b>74.7</b> まで跳ね上がります。つまり 1 段検出器のボトルネックは箱の位置そのものより、<b>どの候補を上位に並べるか（IoU-aware Classification Score：IACS の精度）</b>にあります。</p>
+  <p>GFL の QFL は正例と負例を対称に \(|y - \sigma|^\beta\) で減衰させますが、VFNet は<b>正例と負例を非対称に扱う Varifocal Loss（VFL）</b>を提案しました。</p>
+  <div class="eq">$$\mathrm{VFL}(p, q) = \begin{cases} -q\bigl(q\log p + (1-q)\log(1-p)\bigr), & q > 0 \\ -\alpha p^\gamma \log(1-p), & q = 0 \end{cases}$$</div>
+  <figure class="fig">
+    <!--include: fig/qfl_vfl.svg-->
+    <figcaption><b>図 1</b>目標 IoU \(q = 0.8\)（正例）と \(q = 0\)（負例）に対する QFL（\(\beta=2\)）と VFL（\(\alpha=0.75, \gamma=2\)）の損失曲線。QFL は \(p \to q\) で正例の重みも急激に 0 に落とすが、VFL は負例だけを \(p^\gamma\) で強く抑え、正例には減衰因子を掛けず IoU 値 \(q\) そのもので重み付けするため、高品質な正例からの学習信号が薄まりにくい。</figcaption>
+  </figure>
+  <p>正例は画像全体で極端に希少なため、VFL は正例に減衰因子を掛けず、代わりに目標 IoU \(q\) をそのまま重みとして掛けます。これにより「IoU の高い優良な正例」ほど損失への寄与が大きくなり、推論時に本当に質の高い候補を上位へ押し上げる力が強まります。ResNet-50（COCO val）では、ベースライン FCOS+ATSS の <b>39.2 AP</b> から、VFL だけで <b>40.1 AP</b>（+0.9）、星形 9 点特徴（Star Dconv）と箱の細密化を加えて <b>41.6 AP</b> に到達しています（\(\alpha=0.75, \gamma=2.0\)）。</p>
+</section>
+
+<section id="calib">
+  <h2><span class="no">06</span>スコアを投票重みに使うときの較正と、類似クラス誤読への示唆</h2>
+  <p class="src">QFL / VFL の出力の意味と、下流トラッカーでの使い方</p>
+  <ul class="kp">
+    <li><b>検出器の score は「純粋なクラス確率」ではない</b>：QFL / VFL で学習された出力 \(p\) の目標値は「正解クラスに属し、かつ箱の IoU がどれだけ高いか」の積に近い量（IACS）である。したがって、<b>重なりで箱の IoU が落ちた物体は、クラスの見た目が鮮明でもスコアが低く出る</b>。</li>
+    <li><b>時系列の重み付き投票で起きる歪み</b>：下流のイベント集約やトラッカーが検出器の <code>score</code> をそのままクラス投票の重みに使うと、「照明の反射で類似クラス（似た色・似た模様のスート等）に一瞬だけ高い箱 IoU と過信スコアが出たフレーム」が、部分遮蔽されながらも正しく読めている多数フレームに勝ってしまうことがある。</li>
+    <li><b>対策の切り分け</b>：(1) 検証セットでスコアの信頼性曲線（ECE）を測り温度スケーリング等で較正する、(2) 類似クラス間の混同には QFL/VFL の損失だけでなく、色・照明変動を含めたデータ増強やクラス識別専用の細分類ヘッドを分離する、(3) 投票重みには単発の最大スコアではなく対数オッズや上限クリップ・面積/遮蔽率の補正を入れる、という設計判断ができる。</li>
+  </ul>
+</section>
+</article>

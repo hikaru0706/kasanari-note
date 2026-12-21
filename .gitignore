@@ -1,0 +1,5 @@
+__pycache__/
+.firebase/
+*.log
+tools/.cache/
+tools/out_*.png

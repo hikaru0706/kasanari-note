@@ -1,0 +1,112 @@
+<!--title: 追跡と評価 ― HOTA（Luiten ほか 2021）と OC-SORT（Cao ほか 2023）-->
+<!--desc: 多物体追跡の標準指標 HOTA（IJCV 2021）で検出精度 DetA と対応付け精度 AssA を分解して議論する枠組みと、カルマンフィルタが遮蔽中に破綻する 3 つの原因を観測中心の 3 工夫（ORU・OCM・OCR）で直す OC-SORT（CVPR 2023）を式と原文の表で読む。-->
+<div class="hero">
+  <p class="eyebrow">Luiten ほか (IJCV 2021) ・ Cao ほか (CVPR 2023)</p>
+  <h1>追跡と評価</h1>
+  <p class="lead">動画で複数の物体を追い続けるシステムが失敗したとき、まず切り分けるべきは<b>「検出器が悪いのか、追跡器（対応付け）が悪いのか」</b>です。前半では、この 2 つを数式で綺麗に分解する標準指標 <b>HOTA</b> を読みます。後半では、「カルマンフィルタは遮蔽時のモデル化が難しく破綻しやすい」という長年の弱点を、観測データそのもので直す軽量追跡器 <b>OC-SORT</b> の原理を追います。</p>
+</div>
+
+<nav class="toc"><strong>このページ</strong><ol>
+  <li><a href="#mota-idf1">なぜ MOTA でも IDF1 でも議論がかみ合わないのか</a></li>
+  <li><a href="#hota">HOTA：DetA と AssA の幾何平均（二重ジャカード）</a></li>
+  <li><a href="#hota-human">HOTA は人の目とどれだけ合うのか</a></li>
+  <li><a href="#kf-fail">なぜカルマンフィルタ（SORT）は遮蔽で破綻するのか</a></li>
+  <li><a href="#ocsort">OC-SORT：観測中心の 3 つの仕掛け（ORU・OCM・OCR）</a></li>
+  <li><a href="#ocsort-num">OC-SORT の数字と、高速移動時の限界</a></li>
+</ol></nav>
+
+<article>
+<section id="mota-idf1">
+  <h2><span class="no">01</span><span class="q">問</span>なぜ MOTA と IDF1 は極端な評価をしてしまうのか</h2>
+  <p class="src">Luiten ほか, IJCV 2021（arXiv:2009.07736v2）1 章・図 1・9 章</p>
+  <p>多物体追跡（MOT）では長年、<b>MOTA</b> と <b>IDF1</b> の 2 つが使われてきました。Luiten ほかは、論文の冒頭（図 1）で 1 本の正解軌道（100 フレーム）を追う 3 つの追跡器 A・B・C を並べ、両指標の偏りを一撃で示しています。</p>
+  <div class="tablewrap"><table>
+    <caption>表 A　100 フレームの 1 物体を追う 3 つの追跡器の評価（原文 Fig. 1）</caption>
+    <thead><tr><th>追跡器の特徴</th><th class="num">DetA</th><th class="num">MOTA</th><th class="num">HOTA</th><th class="num">IDF1</th><th class="num">AssA</th></tr></thead>
+    <tr><td>A：前半 50 フレームだけ 1 つの ID で完璧に追跡（後半 50 は見逃し）</td><td class="num">50%</td><td class="num">50%</td><td class="num">50%</td><td class="num">67%</td><td class="num">50%</td></tr>
+    <tr><td>B：70 フレーム検出し、途中で ID が 1 回切替（35＋35）</td><td class="num">70%</td><td class="num">69%</td><td class="num">50%</td><td class="num">52%</td><td class="num">35%</td></tr>
+    <tr class="me"><td>C：全 100 フレーム検出したが、ID が 3 回切替（25×4）</td><td class="num">100%</td><td class="num">97%</td><td class="num">50%</td><td class="num">25%</td><td class="num">25%</td></tr>
+  </table></div>
+  <ul class="kp">
+    <li><b>MOTA は検出に極端に偏る</b>：C は軌道が 4 つにズタズタに切れているのに、ID 切替（IDSW）がたった 3 回として 100 から 3 引かれるだけなので <b>97%</b> という満点近い点数が出る。さらに、ID が切れた直前の 1 ステップしか見ない（1 次の対応付け）ため、長期的な ID 一貫性を測れない。</li>
+    <li><b>IDF1 は対応付けに偏り、しかも単調性がない</b>：IDF1 は軌道全体どうしを 1 対 1 でしか結ばないため、25×4 に切れた C は最長の 25 フレームしか正解にならず <b>25%</b> に激落する。それどころか、別の断片の検出精度が上がると、未対応の誤検出が増えて逆に IDF1 が下がる現象すら起きる。</li>
+  </ul>
+</section>
+
+<section id="hota">
+  <h2><span class="no">02</span><span class="q">問</span>HOTA はどう「検出」と「対応付け」と「位置」を分解するのか</h2>
+  <p class="src">Luiten ほか, IJCV 2021, 5 章・6 章・式 (10)–(27)</p>
+  <p>HOTA（Higher Order Tracking Accuracy）は、フレームごとに正解と予測を 1 対 1 対応付け（空間類似度 \(S \ge \alpha\) なら TP）、その各 TP \(c\) について、動画全体を通じた長期の対応付けの良さ \(A(c)\) を<b>ジャカード係数（IoU 型）</b>で測ります。</p>
+  <ul class="kp">
+    <li>\(\mathrm{TPA}(c)\)：\(c\) と同じ正解 ID・同じ予測 ID を持つ TP の集合（正しく繋がり続けたフレーム）。</li>
+    <li>\(\mathrm{FNA}(c)\)：\(c\) と同じ正解 ID なのに、別の予測 ID に分断されたか見逃された検出（分断エラー）。</li>
+    <li>\(\mathrm{FPA}(c)\)：\(c\) と同じ予測 ID なのに、別の正解 ID に乗り移ったか誤検出だった検出（混合エラー）。</li>
+  </ul>
+  <div class="eq">$$\mathrm{DetA}_\alpha = \frac{|\mathrm{TP}|}{|\mathrm{TP}| + |\mathrm{FN}| + |\mathrm{FP}|} \qquad \mathrm{AssA}_\alpha = \frac{1}{|\mathrm{TP}|}\sum_{c \in \mathrm{TP}} \frac{|\mathrm{TPA}(c)|}{|\mathrm{TPA}(c)| + |\mathrm{FNA}(c)| + |\mathrm{FPA}(c)|}$$</div>
+  <div class="eq">$$\mathrm{HOTA}_\alpha = \sqrt{\mathrm{DetA}_\alpha \cdot \mathrm{AssA}_\alpha} \qquad \mathrm{HOTA} = \frac{1}{19}\sum_{\alpha \in \{0.05,\,0.10,\,\dots,\,0.95\}} \mathrm{HOTA}_\alpha$$</div>
+  <figure class="fig">
+    <!--include: fig/hota_decomp.svg-->
+    <figcaption><b>図 1</b>HOTA の分解木（原文 Fig. 3 を再構成）。1 つの総合点 HOTA が、位置精度（LocA）・検出（DetA → 再現率 DetRe / 適合率 DetPr）・対応付け（AssA → 再現率 AssRe / 適合率 AssPr）の 5 つの基本誤差へ過不足なく分解される。</figcaption>
+  </figure>
+  <p>さらに、しきい値 \(\alpha\) を 0.05 から 0.95 まで 19 段階で平均するため、MOTA や IDF1 に欠けていた<b>位置合わせ精度（LocA）</b>も自然に組み込まれます。しかも 5 種類の基本誤差すべてに対して厳密な単調性を満たすため、「検出が良くなったのに点数が下がる」という逆転が起きません。</p>
+  <aside class="side"><b>注</b>手元の検証（<code>tools/verify.py</code>）でも、表 A の C（TP=100、25 フレーム×4 断片）は \(\mathrm{DetA}=1.0\)、各 TP で \(\mathrm{TPA}=25,\;\mathrm{FNA}=75,\;\mathrm{FPA}=0\) より \(A(c)=0.25\)、よって \(\mathrm{AssA}=0.25\)、幾何平均 \(\mathrm{HOTA}=\sqrt{1.0 \times 0.25}=0.50\) と完全に一致する。</aside>
+</section>
+
+<section id="hota-human">
+  <h2><span class="no">03</span><span class="q">問</span>HOTA は人の目と一致するのか（ユーザー調査）</h2>
+  <p class="src">Luiten ほか, IJCV 2021, 11 章・Fig. 18</p>
+  <p>Luiten ほかは、MOT 研究者 62 名・CV 研究者 122 名を含む <b>230 名の参加者</b>に、合計 <b>2,075 組</b>の追跡結果の動画を見比べてもらい、どの指標が人間の「こちらの追跡の方が上手い」という判断と一致するかを測りました。</p>
+  <dl class="facts">
+    <dt>HOTA vs MOTA</dt><dd>どちらかに軍配が上がった比較のうち、人間が HOTA に同意したのは <b>61.6%</b>（MOTA は 38.4%）。MOT 研究者に限るとさらに差が広がる。</dd>
+    <dt>HOTA vs IDF1</dt><dd>人間が HOTA に同意したのは <b>72.0%</b>（IDF1 は 28.0%）。</dd>
+    <dt>MOTA vs IDF1</dt><dd>ほぼ五分五分（50.3% vs 49.7%）。どちらも片方に偏っているため優劣がつかない。</dd>
+  </dl>
+  <div class="answer"><b>チームでの使い分け</b>評価表に HOTA だけでなく <b>DetA（DetRe / DetPr）と AssA（AssRe / AssPr）</b>を並べて出せば、「DetRe が低いから検出器（データ増強・Soft-NMS）を直す」「DetA は高いのに AssRe（分断）や AssPr（乗り移り）が低いから追跡器を直す」と、改善先を数値で即座に切り分けられます。</div>
+</section>
+
+<section id="kf-fail">
+  <h2><span class="no">04</span><span class="q">問</span>なぜカルマンフィルタ（SORT）は遮蔽で破綻するのか</h2>
+  <p class="src">Cao, Pang, Weng, Khirodkar, Kitani, CVPR 2023（arXiv:2203.14360v3）3.2 節・式 (3)–(5)</p>
+  <p>SORT に代表されるカルマンフィルタ（KF）追跡器は、等速直線運動を仮定して次フレームの位置を予測します。実務で「遮蔽が起きるとカルマンフィルタの予測箱が明後日の方向へ飛んでいくので使いにくい」と感じる現象を、OC-SORT は 3 つの数理的限界として明快に分解しました。</p>
+  <ol class="kp">
+    <li><b>状態ノイズへの高い感度（高フレームレートほど悪化）</b>：フレーム間の位置ノイズを \(\sigma_u\) とすると、速度推定のノイズは \(\delta\dot u \sim \mathcal{N}\bigl(0,\, 2\sigma_u^2 / (\Delta t)^2\bigr)\)（式 4）。高 FPS で 1 フレームあたりの移動量が 1〜2 ピクセルしかないと（MOT17 の平均は横 1.93 px・縦 0.65 px）、わずか 1 px の箱の揺れが真の速度と同じ大きさの速度ノイズになる。</li>
+    <li><b>遮蔽中の時間誤差増幅（\(T^2\) で膨らむ）</b>：物体が隠れて観測が途絶えると、SORT は予測値をそのまま事後状態にコピーする「ダミー更新」\(\hat x_{t|t}=\hat x_{t|t-1}\)（式 3）を続ける。\(T\) フレーム隠れると、位置誤差の分散は
+      <div class="eq">$$\delta u_{t+T} \sim \mathcal{N}(0,\, 2T^2 \sigma_u^2) \qquad \delta v_{t+T} \sim \mathcal{N}(0,\, 2T^2 \sigma_v^2)$$</div>
+      と経過時間の <b>2 乗で爆発</b>する（式 5）。1 px の揺れでも 10 フレーム隠れると物体サイズに匹敵するズレになり、再出現しても箱が重ならず追えなくなる。</li>
+    <li><b>推定中心（Estimation-Centric）の思想</b>：現代の検出器が出す観測（ノイズは各フレーム独立で蓄積しない）より、誤差が蓄積していくフィルタ側の線形推定を信用しすぎている。</li>
+  </ol>
+</section>
+
+<section id="ocsort">
+  <h2><span class="no">05</span><span class="q">問</span>OC-SORT はどう直すのか（ORU・OCM・OCR）</h2>
+  <p class="src">Cao ほか, CVPR 2023, 4 章・式 (6)–(8)・図 2〜4</p>
+  <p>OC-SORT（Observation-Centric SORT）は、深い外観埋め込み（ReID）や重いニューラルネットを一切足さず、<b>「推定ではなく、検出器の観測を信用する」</b>という方針で 3 つの軽量な部品を加えます。</p>
+  <dl class="facts">
+    <dt>1. ORU（観測中心の再更新）</dt><dd>隠れていたトラックが時刻 \(t_2\) で再び観測 \(z_{t_2}\) と結びついたら、隠れる直前の実観測 \(z_{t_1}\) と \(z_{t_2}\) を直線で結ぶ<b>仮想軌道</b> \(\tilde z_t = z_{t_1} + \frac{t - t_1}{t_2 - t_1}(z_{t_2} - z_{t_1})\)（\(t_1 &lt; t &lt; t_2\)）を作り、その区間だけ KF を巻き戻して再更新（re-update）する。これで遮蔽中に狂った速度と共分散が即座に正常化し、復帰直後の再ロストを防ぐ。</dd>
+    <dt>2. OCM（観測中心の運動量）</dt><dd>対応付けのコスト行列に、IoU だけでなく<b>移動方向の一貫性</b>を足す：\(C = C_{\text{IoU}}(\hat X, Z) + \lambda C_v(\mathcal{Z}, Z)\)（式 8、\(\lambda = 0.2\)）。ここでトラックの進行方向 \(\theta_{\text{track}}\) はノイズの多い KF 速度ではなく、<b>\(\Delta t = 3\) フレーム離れた 2 つの実観測</b>の差分から計算する。</dd>
+    <dt>3. OCR（観測中心の回復）</dt><dd>通常の対応付けで余ったトラックと余った検出に対し、KF の飛んでしまった予測箱ではなく、<b>そのトラックが最後に実観測された位置</b>との IoU で第 2 段の救済マッチを行う。短時間止まったり一瞬隠れたりした物体を綺麗に拾い戻せる。</dd>
+  </dl>
+  <blockquote class="orig">"Instead of relying only on the linear state estimate (i.e., estimation-centric approach), we use object observations (i.e., the measurements by object detector) to compute a virtual trajectory over the occlusion period to fix the error accumulation of filter parameters"<span>線形の推定状態だけに頼る（推定中心の）代わりに、検出器の観測から遮蔽区間の仮想軌道を計算し、遮蔽中に蓄積したフィルタパラメータの誤差を修復する。（OC-SORT, Abstract）</span></blockquote>
+</section>
+
+<section id="ocsort-num">
+  <h2><span class="no">06</span><span class="q">問</span>どれくらい効き、どこに限界が残るか</h2>
+  <p class="src">Cao ほか, CVPR 2023, 5 章（Table 1・2・3・5）</p>
+  <p>外観が似ていて非線形な動き・交差・遮蔽が激しい <b>DanceTrack</b>（同じ YOLOX 検出器出力を共有）で、OC-SORT は劇的な差を見せています。</p>
+  <div class="tablewrap"><table>
+    <caption>表 B　DanceTrack test セットでの比較（同一の検出結果を使用、原文 Table 3）</caption>
+    <thead><tr><th>追跡器</th><th class="num">HOTA↑</th><th class="num">DetA↑</th><th class="num">AssA↑</th><th class="num">MOTA↑</th><th class="num">IDF1↑</th></tr></thead>
+    <tr><td>SORT</td><td class="num">47.9</td><td class="num">72.0</td><td class="num">31.2</td><td class="num">91.8</td><td class="num">50.8</td></tr>
+    <tr><td>DeepSORT</td><td class="num">45.6</td><td class="num">71.0</td><td class="num">29.7</td><td class="num">87.8</td><td class="num">47.9</td></tr>
+    <tr><td>ByteTrack</td><td class="num">47.3</td><td class="num">71.6</td><td class="num">31.4</td><td class="num">89.5</td><td class="num">52.5</td></tr>
+    <tr class="me"><td>OC-SORT</td><td class="num">54.6</td><td class="num">80.4</td><td class="num">40.2</td><td class="num">89.6</td><td class="num">54.6</td></tr>
+    <tr><td>OC-SORT ＋ 線形補間</td><td class="num">55.1</td><td class="num">80.4</td><td class="num">40.4</td><td class="num">92.2</td><td class="num">54.9</td></tr>
+  </table></div>
+  <dl class="facts">
+    <dt>部品ごとの効き目</dt><dd>DanceTrack val のアブレーション（Table 5）では、素のベースライン HOTA 47.8（AssA 31.0）→ ＋ORU 48.5（32.2）→ ＋ORU＋OCM <b>52.1（35.0）</b>→ ＋OCR で <b>52.1（AssA 35.3・IDF1 50.6→51.6）</b>。MOT20 test でも HOTA <b>62.1</b>（ByteTrack 61.3）、AssA <b>62.0</b>（ByteTrack 59.6）。</dd>
+    <dt>実行速度</dt><dd>検出結果が与えられれば、<b>単一 CPU で 700+ FPS</b>。オンライン・リアルタイム要件を一切邪魔しない。</dd>
+    <dt>正直な限界（高速移動と低 FPS）</dt><dd>論文自身が KITTI の車カテゴリの分析（5.2 節）で率直に認めている通り、標準の OC-SORT は対応付けの主軸に <b>IoU</b> を使う。そのため、<b>物体が高速に投げられて 1 フレームで自分の幅以上に動く</b>と、前後の箱の IoU が 0 になり対応付けに失敗する。高速移動を扱う場面では、OC-SORT の観測中心の考え方（ORU・OCM・OCR）を活かしつつ、コスト行列の \(C_{\text{IoU}}\) を中心距離（ユークリッド距離／GIoU）や速度外挿・外観特徴へ置き換える設計が欠かせない。</dd>
+  </dl>
+  <div class="us"><b>試して確かめる</b>HOTA の DetA・AssA・MOTA・IDF1 が、検出漏れと ID 切替のそれぞれにどう反応するかは、<a href="/tamesu#hota-lab">試すページの HOTA 分解器</a>で動かして確認できます。</div>
+</section>
+</article>

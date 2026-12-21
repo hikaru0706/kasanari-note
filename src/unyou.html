@@ -1,0 +1,98 @@
+<!--title: 注釈と幾何 ― SAM 2（Ravi ほか 2024）とカメラ較正（Zhang 2000）-->
+<!--desc: 記憶付き動画セグメンテーション基盤モデル SAM 2（arXiv:2408.00714）のアーキテクチャと自動アノテーション運用上の強み・限界、そして平面ホモグラフィとレンズ歪み補正の原典 Zhang（IEEE TPAMI 2000）から、高さのある物体や画角端で起きる視差誤差の幾何学を読む。-->
+<div class="hero">
+  <p class="eyebrow">Ravi ほか (2024 / ICLR 2025) ・ Zhang (IEEE TPAMI 2000)</p>
+  <h1>注釈と幾何</h1>
+  <p class="lead">検出器と追跡器の精度を底上げするもう 2 つの柱が、<b>データを作るパイプライン（注釈）</b>と、<b>画像を実世界座標へ写す土台（幾何）</b>です。前半では、遮蔽や再出現が多い録画から高精度なマスク下書きを量産できる <b>SAM 2</b> の構造と制約を読みます。後半では、平面ホモグラフィとレンズ歪み補正の原典である <b>Zhang (2000)</b> を追い、高さのある物体や画角端でなぜ位置ズレ（視差）が起きるのかを幾何の式で押さえます。</p>
+</div>
+
+<nav class="toc"><strong>このページ</strong><ol>
+  <li><a href="#sam2-arch">SAM 2：動画に「記憶」と「不在判定」を足す</a></li>
+  <li><a href="#sam2-engine">データエンジンと数字（8.4 倍の高速化）</a></li>
+  <li><a href="#sam2-limit">SAM 2 の限界と、自動アノテーション下書きとしての適性</a></li>
+  <li><a href="#zhang-h">Zhang (2000)：平面ホモグラフィからカメラ内部パラメータを解く</a></li>
+  <li><a href="#zhang-dist">放射状レンズ歪み（\(k_1, k_2\)）と非線形最適化</a></li>
+  <li><a href="#parallax">平面仮定の破れ：高さのある物体と画角端の視差ズレ</a></li>
+</ol></nav>
+
+<article>
+<section id="sam2-arch">
+  <h2><span class="no">01</span><span class="q">問</span>SAM 2 は初代 SAM に何を足したのか</h2>
+  <p class="src">Ravi ほか（Meta FAIR）, arXiv:2408.00714v2（2024 / ICLR 2025）3 章・4 章・図 3</p>
+  <p>初代 SAM（Kirillov ほか ICCV 2023）は静止画 1 枚ごとに点や箱のプロンプトからマスクを出すモデルでした。SAM 2 は「静止画＝1 フレームの動画」と見なし、任意のフレームにクリック・箱・マスクを与えて動画全体へ伝播・修正できる課題（<b>PVS：Promptable Visual Segmentation</b>）へ統一しています。</p>
+  <p>構造の要は、動画フレームを 1 枚ずつ流す<b>ストリーミング設計</b>と 4 つの追加要素です（4 章）。</p>
+  <ol class="kp">
+    <li><b>階層型画像エンコーダ（Hiera）</b>：重い単一スケール ViT を MAE 事前学習済みの階層型 ViT（Hiera）に置換。各フレームで 1 回だけ走り、低解像度特徴をメモリ注意へ、高解像度特徴（stride 4・8）をスキップ接続でデコーダへ渡す。</li>
+    <li><b>メモリバンク（Memory Bank）</b>：直近 \(N\) フレームの予測記憶と、ユーザーがプロンプトを与えた最大 \(M\) フレームの記憶を 2 本の FIFO キューに保持する。さらにデコーダ出力トークンから抽出した軽量な意味ベクトル（<b>object pointers</b>）も蓄える。</li>
+    <li><b>メモリ注意（Memory Attention）</b>：現在フレームの特徴を、メモリバンクの空間特徴と object pointers に対して自己注意＋交差注意で条件付けする。</li>
+    <li><b>遮蔽ヘッド（Occlusion Head）</b>：静止画の SAM と違い、動画では物体が完全に隠れてそのフレームに存在しないことがある。そこで<b>「対象がこのフレームに写っているか」を判定する専用ヘッド</b>を追加した。</li>
+  </ol>
+</section>
+
+<section id="sam2-engine">
+  <h2><span class="no">02</span><span class="q">問</span>どれほど速く、注釈作業をどれだけ短縮できるのか</h2>
+  <p class="src">Ravi ほか, 5 章・6 章・7 章（Table 3・4・5・6）</p>
+  <p>SAM 2 の論文はモデルだけでなく、人とモデルが協調して動画マスクを集める<b>データエンジン</b>の 3 段階の進化を克明に報告しています。</p>
+  <div class="tablewrap"><table>
+    <caption>表 A　データエンジンの 3 段階と 1 フレームあたり注釈時間（原文 5.1 節、6 FPS 動画）</caption>
+    <thead><tr><th>段階</th><th>人手の補助のしかた</th><th class="num">所要時間 / フレーム</th><th class="num">高速化</th><th class="num">収集マスクレット数</th></tr></thead>
+    <tr><td>Phase 1</td><td>毎フレーム初代 SAM ＋ ブラシ / 消しゴム（伝播なし）</td><td class="num">37.8 秒</td><td class="num">1.0×</td><td class="num">16.0K</td></tr>
+    <tr><td>Phase 2</td><td>先頭フレームを SAM で塗り、SAM 2 Mask で伝播・修正</td><td class="num">7.4 秒</td><td class="num">5.1×</td><td class="num">63.5K</td></tr>
+    <tr class="me"><td>Phase 3</td><td>完全版 SAM 2（記憶付き）に数クリックで途中修正</td><td class="num">4.5 秒</td><td class="num">8.4×</td><td class="num">197.0K</td></tr>
+  </table></div>
+  <dl class="facts">
+    <dt>SA-V データセット</dt><dd>このエンジンで集めた <b>50.9K 動画・642.6K マスクレット・35.5M マスク</b>（既存の最大 VOS データセットの 53 倍）。手動マスクレットの<b>消失・再出現率（Disappearance Rate）は 42.5%</b> と遮蔽に非常に富む（Table 3）。</dd>
+    <dt>静止画・動画の速度</dt><dd>A100 1 枚で、静止画セグメンテーションは <b>130.1 FPS</b>（初代 SAM の 21.7 FPS の <b>6 倍</b>、かつ SA-23 の 1-click mIoU は 58.1 → 61.9）。動画 VOS（1024 解像度）は Hiera-B+ で <b>43.8 FPS</b>、Hiera-L で <b>30.2 FPS</b>（Table 5・7 章）。</dd>
+    <dt>少ない操作回数</dt><dd>ゼロショット 9 動画データセットの対話評価で、既存の SAM＋XMem++ や SAM＋Cutie より <b>3 倍以上少ないクリック数</b>で高い \(\mathcal{J}\&amp;\mathcal{F}\) 精度を達成（6.1 節・Table 4）。</dd>
+  </dl>
+</section>
+
+<section id="sam2-limit">
+  <h2><span class="no">03</span><span class="q">問</span>SAM 2 の制約と、運用パイプラインでの最も実用的な使いどころ</h2>
+  <p class="src">Ravi ほか, Appendix C「Limitations」</p>
+  <p>SAM 2 は強力ですが、論文の付録 C が正直に挙げている弱点は、そのまま「リアルタイム推論の置き換え」に向かない理由になります。</p>
+  <blockquote class="orig">"Another challenging scenario occurs when there are nearby objects with similar appearance (e.g., multiple identical juggling balls). ... While SAM 2 can track multiple objects in a video simultaneously, SAM 2 processes each object separately, utilizing only shared per-frame embeddings without inter-object communication."<span>見た目が似た物体が近くにある場面（例：同一のジャグリングボールが複数ある場合）も難しい。… SAM 2 は複数物体を同時に追えるが、各物体を独立に処理しており、物体どうしの通信がない。（SAM 2, Appendix C）</span></blockquote>
+  <ul class="kp">
+    <li><b>リアルタイム検出・分類器の直接置換には向きにくい</b>：クラス分類を持たず、初期プロンプトが必要で、見た目の似た複数物体が密集・交差すると物体間の排他制約がないため取り違えやすい。また 10 物体・20 物体と増えるとメモリ注意が物体数に比例して重くなる。</li>
+    <li><b>自動アノテーション下書き（CVAT 等への投入）で真価を発揮する</b>：録画された難しい重なり・遮蔽クリップに対し、1 フレーム目（あるいは既存の検出器・人手の数クリック）から SAM 2 で全フレームのマスクレットを自動生成し、崩れたフレームだけ数クリックで修正して検収する。これにより、Phase 1→3 と同じく <b>5〜8 倍の効率で重なり特化の学習データ</b>を量産できる。</li>
+  </ul>
+</section>
+
+<section id="zhang-h">
+  <h2><span class="no">04</span><span class="q">問</span>Zhang (2000) はなぜ平面パターンだけでカメラを較正できるのか</h2>
+  <p class="src">Zhengyou Zhang, IEEE TPAMI 22(11): 1330–1334, 2000, 2 章・3 章</p>
+  <p>カメラ画像上のピクセル座標 \((u, v)\) を、卓上や床などの実世界座標 \((X, Y)\) に写す基本がピンホールカメラモデルとホモグラフィです。Zhang (2000) は、精密な 3 次元校正装置を不要にし、<b>チェッカーボードのような平面パターンを異なる角度から数枚撮るだけ</b>でカメラの内部パラメータとレンズ歪みをすべて求める手法を確立しました（OpenCV の <code>calibrateCamera</code> の原典）。</p>
+  <p>世界座標の平面を \(Z = 0\) と置くと、平面上の点 \(\tilde M = [X, Y, 1]^\top\) と画像上の点 \(\tilde m = [u, v, 1]^\top\) は 3×3 の<b>ホモグラフィ行列 \(H\)</b> で結ばれます。</p>
+  <div class="eq">$$s\begin{bmatrix}u\\v\\1\end{bmatrix} = A\begin{bmatrix}r_1 &amp; r_2 &amp; t\end{bmatrix}\begin{bmatrix}X\\Y\\1\end{bmatrix} = H\begin{bmatrix}X\\Y\\1\end{bmatrix}, \qquad A = \begin{bmatrix}\alpha &amp; \gamma &amp; u_0\\0 &amp; \beta &amp; v_0\\0 &amp; 0 &amp; 1\end{bmatrix}$$</div>
+  <p>ここで \(A\) は焦点距離 \((\alpha, \beta)\)、スキュー \(\gamma\)、光学中心 \((u_0, v_0)\) の 5 自由度を持つ内部行列、\(r_1, r_2\) は回転行列の第 1・第 2 列です。回転行列の列ベクトルは<b>直交し、長さが 1</b>（\(r_1^\top r_2 = 0,\; \|r_1\| = \|r_2\| = 1\)）なので、\(H = [h_1, h_2, h_3]\) と \(B = A^{-\top} A^{-1}\)（対称行列、6 変数）に対して 1 枚の画像から 2 本の線形制約が得られます。</p>
+  <div class="eq">$$h_1^\top B h_2 = 0 \qquad h_1^\top B h_1 = h_2^\top B h_2$$</div>
+  <p>内部パラメータは 5 自由度（スケールを除いた \(B\) の 5 比）なので、異なる傾きの平面を<b>最低 3 枚</b>（スキュー \(\gamma = 0\) を仮定するなら <b>2 枚</b>）撮影すれば、連立一次方程式の閉形式解で \(B\) から \(A\) と各画像の外部姿勢 \((R, t)\) を一意に解けます。</p>
+</section>
+
+<section id="zhang-dist">
+  <h2><span class="no">05</span><span class="q">問</span>レンズ歪み補正と非線形最適化はどう行うか</h2>
+  <p class="src">Zhang, IEEE TPAMI 2000, 3.2 節・3.3 節・式 (11)–(12)</p>
+  <p>広角レンズや卓上カメラでは、画像の端ほど直線が樽型（または糸巻き型）に曲がる<b>放射状レンズ歪み</b>が無視できません。Zhang は歪みのない正規化画像座標 \((x, y) = \bigl((u - u_0)/\alpha,\; (v - v_0)/\beta\bigr)\)（\(r^2 = x^2 + y^2\)）に対し、2 次・4 次の係数 \(k_1, k_2\) で実測の歪み座標 \((\tilde u, \tilde v)\) を表します（原文 式 11・12）。</p>
+  <div class="eq">$$\tilde u = u + (u - u_0)\bigl(k_1 r^2 + k_2 r^4\bigr) \qquad \tilde v = v + (v - v_0)\bigl(k_1 r^2 + k_2 r^4\bigr)$$</div>
+  <p>手順は明快な 3 段階です。(1) まず歪みなしで \(A, R_i, t_i\) の閉形式解を出す、(2) 理想座標 \((u, v)\) と実測 \((\tilde u, \tilde v)\) の差から線形最小二乗 \(D[k_1, k_2]^\top = d\) で \(k_1, k_2\) の初期値を解く、(3) 最後に全画像の全コーナー点 \((i, j)\) について<b>再投影誤差の二乗和</b>を Levenberg-Marquardt 法で非線形最小化して全パラメータを同時仕上げします。</p>
+  <div class="eq">$$\min_{A,\,k_1,\,k_2,\,\{R_i, t_i\}} \sum_{i=1}^{n}\sum_{j=1}^{m} \Bigl\| m_{ij} - \hat m(A, k_1, k_2, R_i, t_i, M_j) \Bigr\|^2$$</div>
+</section>
+
+<section id="parallax">
+  <h2><span class="no">06</span><span class="q">問</span>なぜ「高さのある物体」や「卓の端」でホモグラフィがずれるのか</h2>
+  <p class="src">ピンホール幾何による視差（パララックス）誤差の導出</p>
+  <p>Zhang の手法でレンズ歪みを完璧に消し、卓面 \(Z = 0\) のホモグラフィ \(H\) をサブピクセル精度で求めても、現場では<b>「卓の端に置いた背の高い物体（積み重なった円盤や箱の天面など）の座標が、卓の外側へ数十ミリずれる」</b>という現象が必ず起きます。</p>
+  <p>原因は較正の失敗ではなく、<b>ホモグラフィが \(Z = 0\) の平面上にしか成り立たない</b>という幾何学的な必然（視差誤差）です。カメラの光学中心が卓面の真上（高さ \(H_{\text{cam}}\)）にあり、光学中心の直下（光軸の足）から水平距離 \(R\) だけ離れた位置に高さ \(h\) の物体が立っているとします。物体の天面 \((R, h)\) を通る光線が卓面 \(Z = 0\) を貫く位置 \(R'\) は、三角形の相似から次式になります。</p>
+  <div class="eq">$$\frac{R'}{H_{\text{cam}}} = \frac{R}{H_{\text{cam}} - h} \quad\Longrightarrow\quad \Delta r = R' - R = \frac{h}{H_{\text{cam}} - h}\,R$$</div>
+  <figure class="fig">
+    <!--include: fig/parallax.svg-->
+    <figcaption><b>図 1</b>平面ホモグラフィの視差ズレ。高さ \(h\) の物体の天面を \(Z=0\) のホモグラフィで卓面へ射影すると、光軸の足から外側へ \(\Delta r = \frac{h}{H_{\text{cam}}-h}R\) だけ押し出される。卓の中心（\(R=0\)）では 0 だが、卓の端（\(R\) が大）かつ積み高さ \(h\) が大きいほどズレが急増する。</figcaption>
+  </figure>
+  <p>具体的な数字を 1 つ入れると実感が湧きます（<code>tools/verify.py</code> で検算）。たとえばカメラの高さ \(H_{\text{cam}} = 1{,}200\;\text{mm}\)、卓の端までの距離 \(R = 800\;\text{mm}\) のとき、</p>
+  <ul class="kp">
+    <li>薄い紙・カード（\(h = 1\;\text{mm}\)）ならズレはわずか <b>0.67 mm</b> で、平面ホモグラフィでほぼ完全に正確。</li>
+    <li>高さ \(h = 50\;\text{mm}\) に積み上がったスタックの天面を卓面ホモグラフィで射影すると、外側へ <b>34.8 mm</b> もずれる。高さ \(h = 100\;\text{mm}\) なら <b>72.7 mm</b> に達する。</li>
+  </ul>
+  <div class="us"><b>設計上の対策</b>(1) 卓端の領域切り出し（ROI・トップビュー展開）では、視差で外側へはみ出すぶんの余白を見込んでおく、(2) 高さのある物体の接地位置を知りたいときは、検出マスクの重心ではなく「光軸の足に最も近い底面エッジ」を使うか、物体の高さ \(h\) ごとにシフトした平面 \(Z = h\) 用のホモグラフィ \(H_h = A[r_1, r_2, h r_3 + t]\) を使う（Zhang の較正で \(A, R, t\) まで求めておけば、任意の高さ \(h\) のホモグラフィをすぐ作れる）。</div>
+</section>
+</article>

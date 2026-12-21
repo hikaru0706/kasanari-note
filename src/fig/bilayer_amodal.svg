@@ -1,0 +1,65 @@
+<svg viewBox="0 0 720 262" role="img" aria-label="BCNet と ORCNN のマスク予測構造の比較">
+<defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--ink)"/></marker>
+  <marker id="ahs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--shu)"/></marker>
+</defs>
+<text x="176" y="22" text-anchor="middle" font-size="13" font-weight="700">BCNet：上層と下層の 2 層 GCN</text>
+<rect class="bx" x="14" y="96" width="66" height="48"/>
+<text x="47" y="117" text-anchor="middle" font-size="11">RoI 特徴</text>
+<text x="47" y="133" text-anchor="middle" font-size="9.5" class="mono">14×14×256</text>
+
+<path class="ars" d="M80,108 L108,68"/>
+<rect class="bxs" x="110" y="42" width="118" height="52"/>
+<text x="169" y="63" text-anchor="middle" font-size="11.5" font-weight="700" class="shu">第 1 GCN（上層）</text>
+<text x="169" y="80" text-anchor="middle" font-size="10">隠す側 occluder</text>
+
+<path class="ars" d="M228,68 L254,68"/>
+<rect class="bx" x="256" y="46" width="84" height="44"/>
+<text x="298" y="65" text-anchor="middle" font-size="10.5">上層の輪郭</text>
+<text x="298" y="80" text-anchor="middle" font-size="10.5">＋ マスク</text>
+
+<path class="ar" d="M80,132 L134,174"/>
+<path class="ars" d="M169,94 L169,144"/>
+<circle cx="169" cy="154" r="9" class="bx"/>
+<text x="169" y="158" text-anchor="middle" font-size="12" font-weight="700">+</text>
+<path class="ar" d="M169,163 L169,178"/>
+
+<rect class="bxa" x="110" y="180" width="118" height="52"/>
+<text x="169" y="201" text-anchor="middle" font-size="11.5" font-weight="700" style="fill:var(--ai)">第 2 GCN（下層）</text>
+<text x="169" y="218" text-anchor="middle" font-size="10">隠される側 occludee</text>
+<path class="ar" d="M228,206 L254,206"/>
+<rect class="bx" x="256" y="184" width="84" height="44"/>
+<text x="298" y="203" text-anchor="middle" font-size="10.5">対象の輪郭</text>
+<text x="298" y="218" text-anchor="middle" font-size="10.5">＋ マスク</text>
+
+<line x1="358" y1="12" x2="358" y2="250" class="ln2"/>
+
+<text x="542" y="22" text-anchor="middle" font-size="13" font-weight="700">ORCNN：可視・全体・遮蔽の 3 出力</text>
+<rect class="bx" x="376" y="108" width="66" height="48"/>
+<text x="409" y="129" text-anchor="middle" font-size="11">RoI 特徴</text>
+<text x="409" y="145" text-anchor="middle" font-size="9.5" class="mono">amodal 箱</text>
+
+<path class="ar" d="M442,120 L476,68"/>
+<rect class="bxa" x="478" y="42" width="104" height="48"/>
+<text x="530" y="63" text-anchor="middle" font-size="11" font-weight="700" style="fill:var(--ai)">Amodal 枝</text>
+<text x="530" y="79" text-anchor="middle" font-size="10">全体ロジット</text>
+<path class="ar" d="M582,66 L618,66"/>
+<rect class="bx" x="620" y="46" width="86" height="40"/>
+<text x="663" y="70" text-anchor="middle" font-size="11">全体マスク</text>
+
+<path class="ar" d="M442,144 L476,196"/>
+<rect class="bx" x="478" y="176" width="104" height="48"/>
+<text x="530" y="197" text-anchor="middle" font-size="11" font-weight="700">Visible 枝</text>
+<text x="530" y="213" text-anchor="middle" font-size="10">可視ロジット</text>
+<path class="ar" d="M582,200 L618,200"/>
+<rect class="bx" x="620" y="180" width="86" height="40"/>
+<text x="663" y="204" text-anchor="middle" font-size="11">可視マスク</text>
+
+<path class="ars" d="M530,90 L530,118"/>
+<path class="ars" d="M530,176 L530,146"/>
+<rect class="bxs" x="474" y="120" width="112" height="26"/>
+<text x="530" y="137" text-anchor="middle" font-size="10" class="mono" style="fill:var(--shu)">AM − ReLU(VM)</text>
+<path class="ars" d="M586,133 L618,133"/>
+<rect class="bxs" x="620" y="113" width="86" height="40"/>
+<text x="663" y="137" text-anchor="middle" font-size="11" class="shu" font-weight="700">遮蔽マスク</text>
+</svg>

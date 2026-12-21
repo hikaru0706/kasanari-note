@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>重なりを合成して学ぶ ― Simple Copy-Paste（Ghiasi ほか 2021）｜重なりを読む</title>
+<meta name="description" content="既存の単体マスクを切り抜いて別の画像に貼るだけのデータ増強 Simple Copy-Paste（Ghiasi ほか CVPR 2021）を読む。なぜ文脈の整合も高度なブレンディングも要らず、Large Scale Jittering や自己学習と足し算で効くのか。重なり耐性を低コストで上げる原理。">
+<link rel="canonical" href="https://kasanari-note.web.app/gousei">
+<meta property="og:title" content="重なりを合成して学ぶ ― Simple Copy-Paste（Ghiasi ほか 2021）｜重なりを読む">
+<meta property="og:description" content="既存の単体マスクを切り抜いて別の画像に貼るだけのデータ増強 Simple Copy-Paste（Ghiasi ほか CVPR 2021）を読む。なぜ文脈の整合も高度なブレンディングも要らず、Large Scale Jittering や自己学習と足し算で効くのか。重なり耐性を低コストで上げる原理。">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://kasanari-note.web.app/gousei">
+<meta property="og:image" content="https://kasanari-note.web.app/og.png">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=BIZ+UDPMincho:wght@400;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/katex.min.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.0/contrib/auto-render.min.js" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\(',right:'\\)',display:false}],throwOnError:false,macros:{'\\R':'\\mathbb{R}','\\E':'\\mathbb{E}','\\N':'\\mathcal{N}','\\IoU':'\\operatorname{IoU}'}})"></script>
+<link rel="stylesheet" href="/style.css">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="google-site-verification" content="Vni--_pF_s9ADA-xtSbt_DIjOcew5CdUhflgkWiizew">
+<meta property="og:site_name" content="重なりを読む">
+<meta property="og:locale" content="ja_JP">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "重なりを合成して学ぶ ― Simple Copy-Paste（Ghiasi ほか 2021）｜重なりを読む", "url": "https://kasanari-note.web.app/gousei", "inLanguage": "ja", "isPartOf": {"@type": "WebSite", "name": "重なりを読む", "url": "https://kasanari-note.web.app/"}, "description": "既存の単体マスクを切り抜いて別の画像に貼るだけのデータ増強 Simple Copy-Paste（Ghiasi ほか CVPR 2021）を読む。なぜ文脈の整合も高度なブレンディングも要らず、Large Scale Jittering や自己学習と足し算で効くのか。重なり耐性を低コストで上げる原理。"}</script>
+</head>
+<body>
+<header class="site"><div class="wrap"><a class="logo" href="/">重なりを読む<span>重なった物体を、分け、追い、測る 10 本の論文</span></a><nav><a href="/">トップ</a><a href="/gousei" aria-current="page">合成</a><a href="/nms">NMS</a><a href="/shaei">遮蔽</a><a href="/wariate">割当と点数</a><a href="/tsuiseki">追跡と評価</a><a href="/unyou">注釈と幾何</a><a href="/tamesu">試す</a><a href="/bunken">文献</a></nav></div></header>
+<main class="wrap">
+<div class="hero">
+  <p class="eyebrow">Ghiasi, Cui, Srinivas, Qian, Lin, Cubuk, Le, Zoph (CVPR 2021) ・ arXiv:2012.07177</p>
+  <h1>重なりを合成して学ぶ</h1>
+  <p class="lead">実世界で物体が 3 枚・5 枚と重なり合う場面を集めて、1 画素ずつマスクを塗るのは途方もなく手間がかかります。Simple Copy-Paste は、すでに持っている画像から物体を切り抜いて別の画像にランダムに貼るだけ、という拍子抜けするほど単純なデータ増強で、インスタンス分割の精度を大きく押し上げました。</p>
+</div>
+
+<nav class="toc"><strong>このページ</strong><ol>
+  <li><a href="#why">なぜ「貼るだけ」で効くのか</a></li>
+  <li><a href="#method">手順と式（α 合成）</a></li>
+  <li><a href="#blend">ぼかしや文脈は要らないのか</a></li>
+  <li><a href="#numbers">論文の数字（LSJ・自己学習・LVIS）</a></li>
+  <li><a href="#design">重なり学習への当てはめ</a></li>
+</ol></nav>
+
+<article>
+<section id="why">
+  <h2><span class="no">01</span><span class="q">問</span>なぜ「貼るだけ」が重なり耐性に効くのか</h2>
+  <p class="src">Ghiasi ほか, CVPR 2021（arXiv:2012.07177）1 章・3 章</p>
+  <p>インスタンス分割のデータセットでは、物体どうしが深く重なった例は少数派になりがちです。そのため、そのまま学習したモデルは「物体はだいたい丸ごと見えている」「同じクラスの輪郭が隣に接しているなら 1 つの塊だろう」という偏りを覚えます。結果として、複数の物体が扇形や階段状に密着すると、下の物体を見落としたり、隣どうしを 1 つの大きなマスクに融合させてしまったりします。</p>
+  <p>Simple Copy-Paste の発想は単純です。学習中に 2 枚の画像 \(I_1, I_2\) を選び、片方の正解インスタンスの部分集合を切り抜いて、もう片方にそのまま貼り付けます。貼り付け先にもともといた物体が一部隠れたら、その隠れた画素を正解マスクから引き算し、外接矩形（バウンディングボックス）も残った可視領域に合わせて作り直します。</p>
+  <figure class="fig">
+    <svg viewBox="0 0 720 210" role="img" aria-label="Simple Copy-Paste の合成と可視マスク引き算の図">
+<defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--ink)"/></marker>
+  <marker id="ahs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--shu)"/></marker>
+</defs>
+<rect class="bx" x="12" y="28" width="165" height="145"/>
+<text x="94" y="20" text-anchor="middle" font-size="12" font-weight="700">コピー元画像 I₁（LSJ 後）</text>
+<rect x="46" y="52" width="56" height="82" rx="3" transform="rotate(-15 74 93)" fill="var(--shu-soft)" stroke="var(--shu)" stroke-width="1.8"/>
+<text x="74" y="96" text-anchor="middle" font-size="11" class="shu" font-weight="700">切り抜き α</text>
+<rect x="116" y="88" width="42" height="60" rx="3" fill="none" stroke="var(--muted)" stroke-dasharray="3 3"/>
+
+<rect class="bx" x="210" y="28" width="165" height="145"/>
+<text x="292" y="20" text-anchor="middle" font-size="12" font-weight="700">貼り付け先画像 I₂（LSJ 後）</text>
+<rect x="266" y="58" width="58" height="84" rx="3" transform="rotate(12 295 100)" fill="var(--ai-soft)" stroke="var(--ai)" stroke-width="1.8"/>
+<text x="295" y="104" text-anchor="middle" font-size="11" style="fill:var(--ai)" font-weight="700">元の物体</text>
+
+<path class="ars" d="M180,100 L206,100"/>
+<text x="193" y="92" text-anchor="middle" font-size="14" class="shu" font-weight="700">+</text>
+<path class="ar" d="M378,100 L414,100"/>
+<text x="396" y="90" text-anchor="middle" font-size="10.5" style="fill:var(--muted)">α 合成</text>
+
+<rect class="bx" x="418" y="28" width="290" height="145"/>
+<text x="563" y="20" text-anchor="middle" font-size="12" font-weight="700">合成画像 I_new と更新後の正解マスク</text>
+<rect x="468" y="58" width="58" height="84" rx="3" transform="rotate(12 497 100)" fill="var(--ai-soft)" stroke="var(--ai)" stroke-width="1.6"/>
+<rect x="444" y="54" width="56" height="82" rx="3" transform="rotate(-15 472 95)" fill="var(--paper)" stroke="var(--shu)" stroke-width="2"/>
+<text x="472" y="98" text-anchor="middle" font-size="11" class="shu" font-weight="700">上（貼付）</text>
+
+<text x="546" y="70" font-size="11.5" font-weight="700">正解マスクの更新</text>
+<text x="546" y="90" font-size="11">・上：貼ったマスクをそのまま追加</text>
+<text x="546" y="108" font-size="11" style="fill:var(--ai)">・下（可視）：元のマスク − α</text>
+<text x="546" y="126" font-size="11" style="fill:var(--muted)">・下（全体）：元のマスクを保持</text>
+<text x="546" y="144" font-size="10.5" style="fill:var(--muted)">※完全遮蔽された下物体は除外</text>
+<text x="12" y="196" font-size="11" class="mono">I_new = I₁ ⊙ α + I₂ ⊙ (1 − α)　（ガウスぼかし無しの二値マスク α でも同等の AP）</text>
+</svg>
+    <figcaption><b>図 1</b>Simple Copy-Paste の流れ。2 枚の画像にそれぞれ大きなスケール変換（LSJ）と左右反転をかけたあと、片方の物体をマスクのまま貼り付け、下になった物体の正解マスクから重なった画素を引く。</figcaption>
+  </figure>
+  <aside class="side"><b>注</b>貼り付けで完全に隠れた（あるいは極小の断片になった）下側の物体は正解から除く。重なりを人工的に作る操作が、そのまま「部分遮蔽された可視マスク」の正解を無償で生み出す。</aside>
+</section>
+
+<section id="method">
+  <h2><span class="no">02</span><span class="q">問</span>合成の式と、LSJ（大きなスケール揺らし）の役割</h2>
+  <p class="src">Ghiasi ほか, CVPR 2021, 3 章「Method」</p>
+  <p>コピー元画像 \(I_1\) から選んだ物体群の二値マスクを \(\alpha \in \{0, 1\}^{H \times W}\)、貼り付け先画像を \(I_2\) とすると、合成画像 \(I_{\text{new}}\) は画素ごとの線形合成で書けます。</p>
+  <div class="eq"><div class="eqrow">$$I_{\text{new}} = I_1 \odot \alpha + I_2 \odot (1 - \alpha)$$</div></div>
+  <p>ここで \(\odot\) は画素ごとの積です。エッジのギザギザを和らげたいときは \(\alpha\) にガウスぼかしをかけて連続値 \(\alpha \in [0, 1]\) にしても構いません。</p>
+  <p>この論文のもう一つの主役は、Copy-Paste の前段にかける <b>Large Scale Jittering（LSJ）</b> です。従来の標準的なスケール揺らし（SSJ：0.8〜1.25 倍）ではなく、画像を <b>0.1 倍から 2.0 倍</b> という極端に広い範囲で拡大縮小し、固定サイズで切り抜いてパディングします。Copy-Paste は単体でも効きますが、強い LSJ と組み合わせることで過学習を抑え、長い学習スケジュール（数百エポック）のあいだ精度が伸び続ける土台を作ります。</p>
+  <aside class="side"><b>注</b><a href="https://rtmdet-note.web.app/kunren">RTMDet の学習</a>でも、強い増強（Mosaic・MixUp）のあとの仕上げ 20 エポックに LSJ を入れている。</aside>
+</section>
+
+<section id="blend">
+  <h2><span class="no">03</span><span class="q">問</span>周囲の文脈や、丁寧な境界ブレンディングは要らないのか</h2>
+  <p class="src">Ghiasi ほか, CVPR 2021, 3 章・4 章（アブレーション）</p>
+  <p>先行研究の <i>Cut, Paste and Learn</i>（Dwibedi ほか ICCV 2017）や文脈モデルを使う研究では、「不自然な境界の継ぎ目を検出器が手がかりにしてしまうのではないか」「あり得ない背景に貼ると逆効果ではないか」と考え、Poisson ブレンディングや周囲の文脈推定に凝っていました。</p>
+  <p>Ghiasi ほかの実験結果は、その常識を裏切ります。</p>
+  <ul class="kp">
+    <li><b>文脈の整合は要らない</b>：どこに貼るかをモデルで選ぶ代わりに、ランダムな位置へそのまま貼るだけで同等以上の精度が出た。</li>
+    <li><b>ガウスぼかしによる境界ブレンディングも必須ではない</b>：二値マスクのまま合成しても、ガウスフィルタで境界をぼかしても、COCO の AP はほぼ同じだった。</li>
+    <li><b>モデルが大きいほど・学習が長いほど効く</b>：過学習しやすい大容量バックボーンほど、単純な切り貼りによる組合せの多様さが正則化として強く働く。</li>
+  </ul>
+  <div class="answer"><b>要するに</b>合成画像の「見た目の自然さ」に凝るより、マスク境界の正確な切り抜きと、重なりパターンの多様さ（枚数・角度・スケール・遮蔽率）を学習時に大量に見せる方が、インスタンス分割の汎化には効きます。</div>
+</section>
+
+<section id="numbers">
+  <h2><span class="no">04</span><span class="q">問</span>どれくらい効くのか（論文の数字）</h2>
+  <p class="src">Ghiasi ほか, CVPR 2021, Table 1・Table 2・4 章（COCO・LVIS）</p>
+  <p>論文では、ResNet や EfficientNet を含む複数のバックボーンと解像度で LSJ に Copy-Paste を上乗せし、さらにラベルなしデータを使う自己学習（Self-Training）との足し算を検証しています。</p>
+  <div class="tablewrap"><table>
+    <caption>表 A　Mask R-CNN EfficientNet-B7 FPN（640×640）での自己学習と Copy-Paste の足し算（原文 Table 2）</caption>
+    <thead><tr><th>設定</th><th class="num">Box AP</th><th class="num">差</th><th class="num">Mask AP</th><th class="num">差</th></tr></thead>
+    <tr><td>LSJ ベースライン</td><td class="num">48.5</td><td class="num">—</td><td class="num">42.7</td><td class="num">—</td></tr>
+    <tr><td>＋ 自己学習（Self-Training）</td><td class="num">50.0</td><td class="num">+1.5</td><td class="num">44.0</td><td class="num">+1.3</td></tr>
+    <tr><td>＋ Copy-Paste</td><td class="num">50.0</td><td class="num">+1.5</td><td class="num">43.7</td><td class="num">+1.0</td></tr>
+    <tr class="me"><td>＋ 自己学習 ＋ Copy-Paste</td><td class="num">51.4</td><td class="num">+2.9</td><td class="num">45.0</td><td class="num">+2.3</td></tr>
+  </table></div>
+  <dl class="facts">
+    <dt>LSJ への上乗せ</dt><dd>Table 1 の複数構成（モデルサイズ・解像度違い）をならして、Copy-Paste は平均で <b>Box AP +1.3、Mask AP +0.8</b> の上乗せ。</dd>
+    <dt>COCO 最高値</dt><dd>Mask R-CNN（EfficientNet-B7 FPN）＋ LSJ ＋ Copy-Paste で <b>Box AP 57.3・Mask AP 49.1</b>。</dd>
+    <dt>希少クラス（LVIS）</dt><dd>出現頻度の低いクラスのインスタンスを貼り増やすことで、LVIS 2020 優勝手法を希少クラス Mask AP（\(\mathrm{AP}_r\)）で <b>+3.6</b> 上回った。</dd>
+  </dl>
+  <p>注目すべきは Table 2 の<b>加法性（足し算で効く）</b>です。自己学習だけで +1.3、Copy-Paste だけで +1.0 だった Mask AP が、両方を組み合わせると +2.3 とほぼそのまま足し合わされています。</p>
+</section>
+
+<section id="design">
+  <h2><span class="no">05</span>重なり場面の学習パイプラインへどう当てはめるか</h2>
+  <p class="src">論文の仕組みを、密着・重なりが多い実務課題へ応用するときの設計要点</p>
+  <ol class="kp">
+    <li><b>単体マスクから「困る重なり」を自動生成する</b>：重なっていない単体の物体マスクがすでに十分あるなら、学習時のオンライン合成で「2〜5 枚が扇状に重なる」「縦に階段状にずれて重なる」「異種の物体が端に被さる」配置を確率的に生成できる。実撮影と手動アノテーションの費用を大幅に圧縮できる。</li>
+    <li><b>下になった物体の正解マスクを必ず引き算する</b>：可視マスク（modal mask）の学習では、上に貼った物体のマスクを下の物体のマスクから引き、可視面積が極端に小さくなった断片は学習対象から外す。逆に引き算する前のマスクを残しておけば、<a href="/shaei">アモーダル分割</a>の正解データも同時に作れる。</li>
+    <li><b>最後の数エポックで合成を切る（2 段階学習）</b>：RTMDet の標準パイプラインのように、終盤の微調整フェーズで強い合成を外して実データ分布に合わせると、貼り付け特有の境界分布や影の欠如によるスコアの偏りを抑えやすい。</li>
+    <li><b>貼る位置と影の偏りにだけ注意する</b>：論文が「文脈不要」と言ったのは一般物体（COCO）の話。カメラ固定・背景一定の卓上シーンでは、回転角・スケール・照明のバリエーションを実環境の分布に合わせて制約しつつ、あえて難しい重なり比率を多めに混ぜるのが効く。</li>
+  </ol>
+  <div class="us"><b>次に見るべき壁</b>Copy-Paste で学習データをいくら鍛えても、推論の最後に「重なりすぎた箱を容赦なく消す処理」が待っていれば、2 枚目以降はそこで消えます。それが次のページの <a href="/nms">Soft-NMS</a> です。</div>
+</section>
+</article>
+
+<nav class="pager"><a href="/"><small>← 前へ</small>全体像</a><a class="next" href="/nms"><small>次へ →</small>重なりを消さない後処理</a></nav>
+</main>
+<footer><div class="wrap">重なりを読む ・ 物体が重なり・隠れ合う場面での検出・分割・追跡・較正を扱う 10 テーマ（12 論文）を、原文の式と表から日本語でまとめた精読ノートです。数字は原文の表・本文から取り、出典を各節の頭に書いています。図は原文のものを写さず、式と数字から描き直しました。<br>関連：<a href="https://rtmdet-note.web.app/">RTMDet を読む</a>・<a href="https://detr-note.web.app/">DETR を読む</a>・<a href="https://kurabekata-note.web.app/">比べ方を読む</a>・<a href="https://kalman-note.web.app/">カルマンフィルタ・ノート</a></div></footer>
+<nav class="sister-sites" aria-label="姉妹サイト" style="clear:both;max-width:60rem;margin:2.5rem auto 1rem;padding:0 16px;font-size:13px;line-height:2;text-align:center;opacity:.75"><span style="margin-right:.4em">姉妹サイト：</span><a href="https://manabi-no-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">学びのノート（AI・暗号・哲学・英語・数学）</a> <a href="https://tegaki-oss.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">手で書く OSS（AI に書かせない約束のあるオープンソースと最初の課題）</a> <a href="https://ai-mure.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">AIを群れで回す（Claude Code の力を引き出す設計図）</a> <a href="https://zaiya-ronbun.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">在野で論文を書く（大学に行かずに書きやすい分野と投稿先）</a> <a href="https://hakase-cs.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">社会人博士 CS 分野くらべ（34 分野の研究の難しさ）</a> <a href="https://kalman-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">カルマンフィルタ・ノート（数式で導く状態推定）</a> <a href="https://rtmdet-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">RTMDet を読む（実時間の検出と動的畳み込みを式と実測で）</a> <a href="https://detr-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">DETR を読む（集合として当てる検出と RT-DETR を式と実測で）</a> <a href="https://smolvla-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">SmolVLA を読む（小さなロボットの基盤モデルを式と実測で）</a> <a href="https://kurabekata-note.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">比べ方を読む（その差は学習の揺れより大きいか、論文で確かめる）</a> <a href="https://gpu-kaibou.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">GPU 解剖ノート（Triton のカーネルで RTX 5070 の中を読む）</a> <a href="https://ie-gpu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">GPU を家のサーバーにする（アプリのアイデアと家でやる理由）</a> <a href="https://api-zukan.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">API ずかん（無料で使える Web API）</a> <a href="https://fukuoka-tsudoi.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">福岡のつどい（勉強会・読書会・集まり）</a> <a href="https://seiho-kenzen.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">生保の健全性くらべ（ソルベンシー・マージン比率・基礎利益）</a> <a href="https://bunka-shihon.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">都道府県の文化資本くらべ（学歴・施設・ふるまいの統計）</a> <a href="https://shichoson-ranking.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">市区町村ランキング（所得・平均年齢・人口）</a> <a href="https://bijutsukan-tanoshimu.web.app/" style="color:inherit;margin:0 .6em;white-space:nowrap">美術館を徹底的に楽しむ（見方の技・研究・全国の美術館）</a></nav><script async src="https://unei-dash.web.app/pv.js" data-site="kasanari-note"></script>
+</body>
+</html>

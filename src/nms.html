@@ -1,0 +1,90 @@
+<!--title: 重なりを消さない後処理 ― Soft-NMS（Bodla ほか 2017）と回転枠-->
+<!--desc: 標準 NMS が重なった 2 枚目以降の物体を消してしまう理由と、スコアを 0 にせず連続的に減衰させる Soft-NMS（Bodla ほか ICCV 2017）の式と性質を読む。さらに、斜めに重なる細長い物体で軸平行枠（HBB）の IoU が膨らむ幾何学的限界と回転枠（OBB）の違いを整理する。-->
+<div class="hero">
+  <p class="eyebrow">Bodla, Singh, Chellappa, Davis (ICCV 2017) ・ arXiv:1704.04503</p>
+  <h1>重なりを消さない後処理</h1>
+  <p class="lead">1 段検出器（RTMDet など）は同じ物体の周囲に何個もの候補箱を出すため、最後に Non-Maximum Suppression（NMS）で重複を 1 つに絞ります。ところが、2 つの物体がすぐ隣で重なっていると、NMS は「2 枚目の本物の物体」まで重複とみなして消してしまいます。Soft-NMS は、学習を一切やり直さず、推論のたった 1 行を変えるだけでこの問題に切り込みます。</p>
+</div>
+
+<nav class="toc"><strong>このページ</strong><ol>
+  <li><a href="#problem">なぜ標準 NMS は 2 枚目を消すのか</a></li>
+  <li><a href="#eq">Soft-NMS の式（線形とガウス）</a></li>
+  <li><a href="#numbers">論文の数字と計算量</a></li>
+  <li><a href="#obb">軸平行枠（HBB）の限界と回転枠（OBB）</a></li>
+  <li><a href="#design">実務で試すときの勘所</a></li>
+</ol></nav>
+
+<article>
+<section id="problem">
+  <h2><span class="no">01</span><span class="q">問</span>なぜ標準 NMS は重なった 2 枚目を消してしまうのか</h2>
+  <p class="src">Bodla ほか, ICCV 2017（arXiv:1704.04503）1 章・3 章</p>
+  <p>標準の貪欲 NMS（Greedy NMS）は、もっともスコアの高い箱 \(M\) を採用したあと、残っているすべての候補箱 \(b_i\) について \(M\) との重なり度合い \(\IoU(M, b_i)\) を測り、しきい値 \(N_t\) を超えたらスコアを容赦なく 0 にして捨てます。</p>
+  <div class="eq">$$s_i = \begin{cases} s_i, & \IoU(M, b_i) < N_t \\ 0, & \IoU(M, b_i) \ge N_t \end{cases}$$</div>
+  <p>この「0 かそのままか」という階段関数には、逃げ場のないトレードオフがあります。</p>
+  <ul class="kp">
+    <li>\(N_t\) を<b>低く</b>する（例：0.3〜0.5）と、同じ物体の二重検出は確実に消えるが、隣に重なった別の物体の候補まで \(\IoU \ge N_t\) に引っかかって<b>丸ごと消える（見逃し・再現率の低下）</b>。</li>
+    <li>\(N_t\) を<b>高く</b>する（例：0.75 以上）と、重なった物体は残るが、同じ物体に対して少しずれた偽の箱がいくつも生き残り<b>誤検出（FP）が増える</b>。</li>
+  </ul>
+  <p>とくに、同じ種類の物体が密集している場面や、細長い物体が斜め V 字や扇形に重なっている場面では、2 枚目の本物の候補が \(M\) と高い IoU を持つため、標準 NMS は構造的に 2 枚目以降を殺してしまいます。</p>
+</section>
+
+<section id="eq">
+  <h2><span class="no">02</span><span class="q">問</span>「1 行の変更」とは何か（線形減衰とガウス減衰）</h2>
+  <p class="src">Bodla ほか, ICCV 2017, 3 章「Soft-NMS」</p>
+  <p>Soft-NMS の核心は、\(\IoU(M, b_i)\) が大きい箱を即座に 0 にするのではなく、<b>重なりの大きさに応じてスコア \(s_i\) を減衰（decay）させる</b>ことです。もし \(b_i\) が本当に同じ物体の重複なら \(\IoU\) は 1 に近くスコアは急落して下位に沈みますが、隣の別物体なら \(\IoU\) は中程度なのでスコアは下がりつつも 0 にはならず、最終的な候補リストに残れます。</p>
+  <p>論文は 2 つの減衰関数を提案しています。</p>
+  <div class="eq">$$\text{線形（Linear）:}\quad s_i = \begin{cases} s_i, & \IoU(M, b_i) < N_t \\ s_i\bigl(1 - \IoU(M, b_i)\bigr), & \IoU(M, b_i) \ge N_t \end{cases}$$</div>
+  <div class="eq">$$\text{ガウス（Gaussian）:}\quad s_i = s_i \exp\!\left(-\frac{\IoU(M, b_i)^2}{\sigma}\right)$$</div>
+  <figure class="fig">
+    <!--include: fig/softnms.svg-->
+    <figcaption><b>図 1</b>元のスコア \(s_i = 0.90\) の候補箱が、採用箱 \(M\) との IoU によってどう減衰するか。標準 NMS（\(N_t=0.5\)）は IoU = 0.5 で突然 0 に落ちる。線形は \(N_t=0.3\) から傾き \(-1\) で落ちるが不連続点が残る。ガウス（\(\sigma=0.5\)）は IoU = 0 から滑らかに下がり、IoU = 0.6 でも 0.44 程度が残る。</figcaption>
+  </figure>
+  <p>論文が重視するのは 2 つの性質です。</p>
+  <ol class="kp">
+    <li><b>連続性</b>：線形減衰は \(N_t\) の境界で段差（不連続）が生じ、わずかな箱のずれで順位が急変する。ガウス減衰は \(\IoU = 0\) で係数 1、\(\IoU\) が増えるほど滑らかに下がり、不連続がない。</li>
+    <li><b>学習なし・1 行で差し替え可能</b>：標準 NMS の <code>if iou &gt;= Nt: scores[i] = 0</code> を減衰式 1 行に書き換えて、減衰後に次の最大スコアを選び直すだけで動く。</li>
+  </ol>
+  <aside class="side"><b>注</b>手元の計算（<code>tools/verify.py</code>）では、元のスコア 0.90 の候補が IoU = 0.55 で重なったとき、標準 NMS（\(N_t=0.5\)）は 0.00、線形（\(N_t=0.3\)）は 0.405、ガウス（\(\sigma=0.5\)）は 0.491 になる。</aside>
+</section>
+
+<section id="numbers">
+  <h2><span class="no">03</span><span class="q">問</span>どれくらい効き、計算量は増えるのか</h2>
+  <p class="src">Bodla ほか, ICCV 2017, 3 章・4 章（Table 1・Table 2）</p>
+  <p>計算量は標準 NMS と同じ \(O(N^2)\) です（\(N\) は候補箱の数）。各ステップで最大スコアの箱を取り出し、残りの箱との IoU を計算してスコアを更新するだけなので、候補数が数百個なら 1 枚あたり 1 ms 未満で終わります。ただし、標準 NMS のように「途中で配列から消して件数を減らす」ことができないため、実用上は最終スコアしきい値（例：0.001 や 0.05）を下回った候補を途中で落とします。</p>
+  <div class="tablewrap"><table>
+    <caption>表 A　学習済みモデルの後処理だけを変えたときの改善（原文 Table 1・Table 2 の報告値）</caption>
+    <thead><tr><th>データセット・モデル</th><th>標準 NMS</th><th>Soft-NMS（ガウス \(\sigma=0.5\)）</th><th class="num">差</th></tr></thead>
+    <tr><td>MS-COCO（R-FCN）</td><td>標準（\(N_t=0.3\)）</td><td>ガウス減衰</td><td class="num">+1.3 AP</td></tr>
+    <tr><td>MS-COCO（Faster R-CNN）</td><td>標準（\(N_t=0.3\)）</td><td>ガウス減衰</td><td class="num">+1.1 AP</td></tr>
+    <tr class="me"><td>MS-COCO（Deformable R-FCN）</td><td>39.8 AP</td><td>40.9 AP</td><td class="num">+1.1 AP</td></tr>
+    <tr><td>PASCAL VOC 2007（R-FCN / Faster R-CNN）</td><td>COCO 方式 mAP</td><td>ガウス減衰</td><td class="num">+1.7 mAP</td></tr>
+  </table></div>
+  <p>クラス別に見ると、シマウマ・キリン・羊・馬のように<b>同種が群れて重なりやすいクラス</b>で +3〜+6 AP という大きな伸びが出ています。逆に単独で離れて写るクラスでは変化はわずかです。</p>
+</section>
+
+<section id="obb">
+  <h2><span class="no">04</span><span class="q">問</span>それでも残る限界 ― 軸平行枠（HBB）と回転枠（OBB）</h2>
+  <p class="src">水平外接矩形（HBB）の幾何学と、回転検出器（RTMDet-R など）との比較</p>
+  <p>Soft-NMS は強力ですが、<b>そもそも「何の IoU で重なりを測っているか」</b>に落とし穴があります。通常の検出器・インスタンス分割器（RTMDet-Ins を含む）は、NMS の入力として画像軸に平行な矩形（HBB：Horizontal Bounding Box）を使います。</p>
+  <p>細長い長方形（たとえば縦横比 1 : 1.4〜1 : 2 の札や板）を 45 度傾けて V 字や扇形に並べると、物体どうしの実際の重なり面積は小さくても、それぞれを囲む<b>軸平行の箱（HBB）には巨大な余白</b>が生まれ、2 つの HBB が大きく重なります。</p>
+  <figure class="fig">
+    <!--include: fig/hbb_obb.svg-->
+    <figcaption><b>図 2</b>斜めに少しだけ重なった 2 枚の長方形。実際の物体（回転枠 OBB）どうしの IoU は小さいのに、軸平行の外接矩形（HBB）にすると余白が重なり合い、IoU が一気に跳ね上がる。手元の厳密計算（幅 66・高さ 110・傾き 45°・横ずれ 36）では、実物どうしの OBB IoU が 0.309 なのに、HBB IoU は 0.551 に達する。</figcaption>
+  </figure>
+  <p>この現象が起きると、2 つの問題が同時に発生します。</p>
+  <ol class="kp">
+    <li><b>HBB の IoU が過大になる</b>：標準 NMS は即座に 2 枚目を消す。Soft-NMS なら消滅は避けられるが、本来不要なはずの強いスコア減衰を受けてしまい、後段のスコアしきい値や重み付き投票で不利になる。</li>
+    <li><b>特徴抽出の窓（RoI）に隣の物体が丸ごと入る</b>：2 段目のマスク予測ヘッドが HBB の内側を切り出す場合、背景どころか隣の別物体が面積の大半を占めてしまい、マスクの融合が起きやすくなる（<a href="/shaei">次のページ</a>）。</li>
+  </ol>
+  <p>これに対する幾何学的な解法が、角度 \(\theta\) を含めた 5 パラメータ \((x, y, w, h, \theta)\) で箱を予測し、<b>回転矩形どうしの多角形 IoU（Rotated NMS）</b> で重複除去する回転物体検出（RTMDet-R など）や、マスクの領域そのもので IoU を測る <b>Mask NMS</b> です。</p>
+</section>
+
+<section id="design">
+  <h2><span class="no">05</span>実務で試すときの勘所</h2>
+  <ul class="kp">
+    <li><b>最初の一歩は学習ゼロの Soft-NMS 比較</b>：既存の重みのまま、推論の NMS だけ「標準 NMS / Soft-NMS（ガウス \(\sigma=0.3, 0.5\)) / クラス非依存かクラス別か」を差し替えて、重なりシーンでの再現率（Recall）と誤検出（FP）のトレードオフを測る。</li>
+    <li><b>最終スコアしきい値との組み合わせに注意</b>：Soft-NMS は重複を 0 にせず小さいスコアで残す。そのため、後段のトラッカーが低スコア候補まで全部受け取る設定だと、同じ物体から生まれた 2 番目の減衰候補が偽トラックを作ることがある。減衰後のしきい値と <a href="/tsuiseki">HOTA</a> の DetPr / DetRe をセットで見る。</li>
+    <li><b>斜め密集が多いなら Mask NMS や回転枠へ</b>：インスタンス分割器ならすでにマスクを出しているため、HBB の NMS で落とす前に緩めのしきい値で残し、マスクどうしの IoU（あるいは回転外接矩形 OBB の IoU）で最終整理する手も現実的。実際の違いは <a href="/tamesu">試すページ</a> で動かして確かめられる。</li>
+  </ul>
+</section>
+</article>
